@@ -1,9 +1,10 @@
 import { AudioEngine } from './audio/AudioEngine.ts';
-import { ALERT, BUILDINGS, CENTER, FACTIONS, SIM_DT, SPELLS, UNITS, type BuildingKind, type BuildingRole, type Faction, type SpellKind, type UnitKind, type UnitRole } from './config/balance.ts';
+import { ALERT, BREAK, BUILDINGS, CENTER, FACTIONS, SIM_DT, SPELLS, UNITS, UPGRADES, type BuildingKind, type BuildingRole, type Cost, type Faction, type SpellKind, type UnitKind, type UnitRole } from './config/balance.ts';
 import { SceneManager, type ViewState } from './render/SceneManager.ts';
 import { MAP_SIZE } from './sim/MapGen.ts';
 import { SimWorld, type Building, type Entity, type SimEvent, type Team, type Unit } from './sim/SimWorld.ts';
-import { Hud, type Command } from './ui/Hud.ts';
+import { pickBest } from './ui/pick.ts';
+import { Hud, SLOT, type Command } from './ui/Hud.ts';
 import { Input } from './ui/Input.ts';
 import { Minimap } from './ui/Minimap.ts';
 import { loadPrefs, savePrefs, type Prefs } from './ui/prefs.ts';
@@ -11,7 +12,7 @@ import type { MatchSetup } from './ui/setup.ts';
 
 type Mode = { t: 'normal' } | { t: 'attack' } | { t: 'cast'; spell: SpellKind } | { t: 'place'; kind: BuildingKind };
 /** Karma seçimde alt grup sırası: önce büyülü birimler, en son işçi. */
-const SUB_ORDER: UnitRole[] = ['special', 'siege', 'tank', 'ranged', 'worker'];
+const SUB_ORDER: UnitRole[] = ['special', 'support', 'siege', 'tank', 'ranged', 'worker'];
 interface Cell { cx: number; cz: number }
 
 /** Simülasyon, sahne, ses ve arayüzü birbirine bağlar; tüm oyuncu komutları buradan geçer. */
@@ -26,11 +27,15 @@ export class Game {
   readonly groups: number[][] = [[], [], []];
   mode: Mode = { t: 'normal' };
   paused = false; menu = false; edgeScroll = true;
-  speed = 1;
+  /** Oyun hızı ayarlarda saklanır: yeni maç ya da yardım penceresi onu 1× yapmaz. */
+  get speed(): number { return this.prefs.speed; }
+  setSpeed(v: number): void { this.applyPrefs({ speed: v }); this.paused = false; }
   readonly prefs: Prefs = loadPrefs();
   readonly setup: MatchSetup;
   /** Son saldırı noktası (H / minimap uyarısı). */
   lastAttack: { x: number; z: number; t: number } | null = null;
+  /** Düşmanın kırdığı hat parçaları (en yenisi sonda). */
+  readonly breaks: { cx: number; cz: number; x: number; z: number; t: number }[] = [];
   private sub: UnitKind | null = null;
   /** Kare istatistikleri (doğrulama için). */
   readonly perf = { frames: 0, cpu: 0, sim: 0 };
@@ -70,6 +75,7 @@ export class Game {
     if (run) {
       this.acc += dt * this.speed;
       while (this.acc >= SIM_DT) { this.sim.tick(); this.acc -= SIM_DT; }
+      for (const b of this.breaks) b.t += dt;
     }
     this.perf.sim += performance.now() - c0;
     // Duraklatmada verilen emirlerin olayları da (yerleştirme tozu vb.) işlensin.
@@ -81,7 +87,7 @@ export class Game {
     const sel = this.selection.size === 1 ? this.sim.building([...this.selection][0]!) : undefined;
     this.scene.entities.setFlag(sel && sel.team === this.team ? sel : null);
     this.scene.render(this.acc / SIM_DT, dt, run ? dt : 0, {
-      selection: this.selection, hover: this.menu ? 0 : this.hover, active: this.subgroups().length > 1 ? this.activeKind() : null, paused: this.paused, showBars: this.paused, place: this.plan, cast: this.castView(),
+      selection: this.selection, hover: this.menu ? 0 : this.hover, active: this.subgroups().length > 1 ? this.activeKind() : null, paused: this.paused, showBars: this.paused, place: this.plan, cast: this.castView(), breaks: this.breaks,
     });
     this.audio.listen(this.scene.target.x, this.scene.target.z, this.scene.zoom * 1.3);
     this.flameSound(run);
@@ -106,8 +112,17 @@ export class Game {
     this.audio.flame(best);
   }
 
+  /** Yaşanan ilk olayı ipucuna bağlar. */
+  private hints(e: SimEvent): void {
+    const s = this.sim, mz = this.faction === 'mizan';
+    if (e.t === 'misfire' && (e.team === this.team) === mz && s.isVisible(this.team, e.x, e.z)) this.hud.hint('tekleme');
+    if (e.t === 'rupture' && e.team === this.team) this.hud.hint('hat');
+    if (e.t === 'stormStart') this.hud.hint('firtina');
+    if ((e.t === 'shot' || e.t === 'orb' || e.t === 'shell') && e.team === this.team) { const u = s.unit(e.id), t = u && s.get(u.targetId); if (u && t && s.highGround(u, t)) this.hud.hint('yuksek'); }
+  }
+
   private onEvent(e: SimEvent): void {
-    this.scene.handle(e);
+    this.scene.handle(e); this.hints(e);
     const a = this.audio, sees = (x: number, z: number): boolean => this.sim.isVisible(this.team, x, z);
     switch (e.t) {
       case 'shot': if (sees(e.x, e.z)) a.play('rifle', e.x, e.z); break;
@@ -124,7 +139,11 @@ export class Game {
       case 'gasEmpty': if (sees(e.x, e.z)) a.play('hiss', e.x, e.z); break;
       case 'blast': if (sees(e.x, e.z)) a.play('boom', e.x, e.z); break;
       case 'shock': if (sees(e.x, e.z)) a.play('shock', e.x, e.z); break;
-      case 'rupture': if (sees(e.x, e.z)) a.play('burst', e.x, e.z); break;
+      case 'absorb': if (sees(e.x, e.z)) a.play('clang', e.x, e.z); break;
+      case 'upgraded': if (e.team === this.team) { a.play('capture'); this.hud.toast(`${UPGRADES[e.kind].name} tamamlandı`); } break;
+      case 'rupture':
+        if (e.team === this.team) { this.breaks.push({ cx: Math.floor(e.x), cz: Math.floor(e.z), x: e.x, z: e.z, t: 0 }); this.hud.broken(true); }
+        if (sees(e.x, e.z)) a.play('burst', e.x, e.z); break;
       case 'captured':
         if (e.team === this.team) { a.play('capture'); this.hud.toast(`Aralık Düğümü bizde: +${CENTER.dem} Dem, +${CENTER.main} ${FACTIONS[this.faction].main} /sn`); }
         else { a.play('alert'); this.mini.alert(e.x, e.z); this.hud.toast('Aralık Düğümü rakibin eline geçti', true); }
@@ -134,11 +153,11 @@ export class Game {
       case 'built': if (e.team === this.team && BUILDINGS[e.kind].role !== 'pipe') { a.play('done'); if (this.faction === 'mizan') a.play('steam', e.x, e.z); this.hud.toast(`${BUILDINGS[e.kind].name} tamamlandı`); } break;
       case 'trained': if (e.team === this.team) a.play(this.faction === 'mizan' ? 'steam' : 'chime', e.x, e.z); break;
       case 'linked': if (e.team === this.team) { a.play('linked'); this.hud.toast(`Hat bağlandı: +8 Dem, +5 ${FACTIONS[this.faction].main} /sn`); } break;
-      case 'unlinked': if (e.team === this.team) { a.play('unlinked'); this.hud.toast('Hat koptu — bonus kesildi', true); } break;
+      case 'unlinked': if (e.team === this.team) { a.play('unlinked'); if (!this.liveBreaks().length) this.hud.toast('Hat koptu: gelir bonusu kesildi', true); } break;
       case 'alert': if (e.team === this.team) {
         this.mini.alert(e.x, e.z); a.play('alert');
         this.lastAttack = { x: e.x, z: e.z, t: this.sim.time };
-        if (!this.inView(e.x, e.z)) { this.hud.danger(); this.hud.alarm(true); this.hud.toast('Saldırı altındayız! H: oraya git', true); }
+        if (!this.inView(e.x, e.z)) { this.hud.danger(); this.hud.alarm(true); this.hud.toast('Saldırı altındayız!' + (this.input.touch ? '' : ' H: oraya git'), true); }
       } break;
       case 'stormWarn': a.play('storm'); this.hud.toast('Dem Fırtınası yaklaşıyor'); break;
       case 'stormStart': this.hud.toast(this.faction === 'mizan' ? 'Dem Fırtınası: Dem +%25, boru ağı dışında tekleme +%6' : 'Dem Fırtınası: Dem +%25, Arif büyüleri %15 daha sık'); break;
@@ -148,8 +167,24 @@ export class Game {
     }
   }
 
-  /** Kamerayı son saldırı noktasına anında götürür. */
+  /** Henüz yeniden kurulmamış, son bir dakikadaki kırıklar. */
+  liveBreaks(): { cx: number; cz: number; x: number; z: number; t: number }[] {
+    for (let i = this.breaks.length - 1; i >= 0; i--) if (this.breaks[i]!.t > 60 || this.sim.buildingAt(this.breaks[i]!.cx, this.breaks[i]!.cz)) this.breaks.splice(i, 1);
+    return this.breaks;
+  }
+  /** Son kırığa odaklanır; boşta işçi varsa aynı olaydaki bütün parçaları ona döşetir. */
+  fixBreak(): void {
+    const all = this.liveBreaks(), last = all[all.length - 1];
+    if (!last) { this.hud.broken(false); return; }
+    this.scene.lookAt(last.x, last.z);
+    const cells = all.filter((b) => Math.hypot(b.x - last.x, b.z - last.z) <= BREAK.near), err = this.sim.rebuildPipes(this.team, cells);
+    if (err) { this.hud.toast(err, true); this.audio.play('error'); return; }
+    this.hud.toast(cells.length > 1 ? `İşçi ${cells.length} parçayı onarmaya gidiyor` : 'İşçi hattı onarmaya gidiyor');
+    this.hud.broken(false); this.audio.play('order');
+  }
+  /** Kamerayı son olaya götürür: kırık hat bildirimi açıksa oraya, değilse son saldırı noktasına. */
   focusAttack(): void {
+    if (this.hud.breakOpen && this.liveBreaks().length) { this.fixBreak(); return; }
     if (!this.lastAttack) { this.hud.toast('Henüz saldırı yok'); return; }
     this.scene.lookAt(this.lastAttack.x, this.lastAttack.z);
     this.lastAttack.t = Math.min(this.lastAttack.t, this.sim.time - ALERT.iconSeconds);
@@ -200,7 +235,11 @@ export class Game {
     });
     // Askerler varsa işçileri kutudan ayıkla.
     const army = hit.filter((u) => u.def.role !== 'worker');
-    this.pick(army.length ? army : hit, add);
+    if (hit.length || add) { this.pick(army.length ? army : hit, add); return; }
+    // Kutuda birim yoksa merkeze en yakın bina, o da yoksa hat parçası.
+    const near = this.sim.buildings.filter((q) => q.team === this.team).map((e) => { const s = this.scene.project(e.x, this.sim.map.heightAt(e.x, e.z), e.z); return { e, s, d: Math.hypot(s.x - (l + r) / 2, s.y - (t + b) / 2) }; })
+      .filter(({ s }) => s.x >= l && s.x <= r && s.y >= t && s.y <= b), best = pickBest(near);
+    this.pick(best ? [best] : []);
   }
   selectSameKind(e: Entity): void {
     if (e.team !== this.team || e.type !== 'unit') { this.pick([e]); return; }
@@ -231,7 +270,7 @@ export class Game {
   commandGround(x: number, z: number): void {
     const ids = this.ids();
     if (ids.length) { this.sim.orderMove(this.team, ids, x, z); this.scene.ping(x, z, 0x9dff8a); this.audio.play('order'); return; }
-    for (const e of this.selected()) if (e.type === 'building' && e.team === this.team && (e.def.role === 'barracks' || e.def.role === 'base')) {
+    for (const e of this.selected()) if (e.type === 'building' && e.team === this.team && (e.def.role === 'barracks' || e.def.role === 'base' || e.def.role === 'tech')) {
       this.sim.setRally(this.team, e.id, x, z); this.scene.ping(x, z, 0xffe08a); this.audio.play('order');
     }
   }
@@ -261,6 +300,17 @@ export class Game {
     const p = this.scene.pickGround(this.input.mx, this.input.my);
     return { spell: this.mode.spell, x: p.x, z: p.z, target: this.hover };
   }
+  /** Dokunma: seçili birlik varsa emir, yoksa seçim. Boş yere dokunmak birliği yürütür. */
+  tapAt(t: Entity | null, x: number, z: number): void {
+    const us = this.myUnits();
+    if (!us.length) { this.clickSelect(t, false); return; }
+    if (!t) { this.commandGround(x, z); return; }
+    const work = t.type === 'building' && us.some((u) => u.def.role === 'worker') && (!t.done || t.hp < t.def.hp);
+    if (t.team !== this.team || work) this.commandEntity(t); else this.clickSelect(t, false);
+  }
+  /** İkinci parmak indi: süren yerleştirme sürüklemesi iptal, mod açık kalır. */
+  placeAbort(): void { this.dragging = false; this.anchor = null; }
+  setSubgroup(kind: string): void { this.sub = kind as UnitKind; this.cancelMode(); this.audio.play('click'); }
   cancelMode(): void { this.mode = { t: 'normal' }; this.anchor = null; this.dragging = false; }
 
   // ───────────── Yerleştirme ─────────────
@@ -268,7 +318,7 @@ export class Game {
     const kind = FACTIONS[this.faction].buildings[role];
     this.mode = { t: 'place', kind }; this.anchor = null; this.dragging = false;
     this.audio.play('click');
-    if (role === 'pipe') this.hud.toast('Sürükle ya da Shift+Tık: zincir döşe · sağ tık: bitir');
+    if (role === 'pipe') this.hud.toast(this.input.touch ? 'Parmağını sürükleyerek hat döşe, bitince Vazgeç' : 'Sürükle ya da Shift+Tık: zincir döşe · sağ tık: bitir');
   }
 
   /** İki uç arası hat; uç bir binaya denk gelirse kenarından başlar/biter. */
@@ -322,53 +372,82 @@ export class Game {
     let n = 0, err = '';
     const need = single ? cells : this.missing(cells);
     for (const c of need) { const r = this.sim.place(team, p.kind, c.cx, c.cz, this.ids()); if (r.ok) n++; else { err = r.reason; break; } }
-    if (err) { this.hud.toast(single ? err : `${err}: ${n}/${need.length} parça döşendi`, true); this.audio.play('error'); }
+    if (err) { this.hud.toast(single ? err : `${this.sim.shortage(team, def.cost, need.length - n) ?? err}: ${n}/${need.length} parça döşendi`, true); this.audio.play('error'); }
     else if (n) this.audio.play('build');
     this.anchor = { cx: p.cx, cz: p.cz };
   }
 
   // ───────────── Komut kartı ─────────────
   commands(): Command[] {
-    const sel = this.selected().filter((e) => e.team === this.team), f = FACTIONS[this.faction], s = this.sim, out: Command[] = [];
+    const out = this.cardCommands();
+    if (!this.input?.touch) return out;
+    // Klavye ve sağ tık olmayan cihazda çıkış yolları karta eklenir.
+    if (this.mode.t !== 'normal') out.push({ key: 'Esc', slot: SLOT.Esc, label: 'Vazgeç', title: 'Vazgeç', desc: '', glyph: '✕', active: true, run: () => this.cancelMode() });
+    else if (this.selection.size) out.push({ key: 'Esc', slot: SLOT.Esc, label: 'Bırak', title: 'Seçimi bırak', desc: '', glyph: '○', run: () => this.selection.clear() });
+    return out;
+  }
+  private cardCommands(): Command[] {
+    const sel = this.selected().filter((e) => e.team === this.team), f = FACTIONS[this.faction], s = this.sim, out: Command[] = [], r = s.res[this.team];
+    const price = (c: Cost): Pick<Command, 'cost' | 'short' | 'blocked'> => ({ cost: c, short: { main: r.main < c.main, dem: r.dem < c.dem }, blocked: s.shortage(this.team, c) });
+    const say = (err: string | null): void => { if (err) { this.hud.toast(err, true); this.audio.play('error'); } else this.audio.play('click'); };
     const b = sel.length === 1 && sel[0]!.type === 'building' ? (sel[0] as Building) : null;
     if (b) {
       const train = (key: string, role: UnitRole): void => {
-        const u = UNITS[f.units[role]], pop = s.pop(this.team);
-        const blocked = pop.used + u.pop > pop.cap ? 'Nüfus sınırı' : !s.canAfford(this.team, u.cost) ? 'Kaynak yetersiz' : null;
-        out.push({ key, label: u.name, title: u.name, desc: `${u.desc} (${u.time} sn, ${u.pop} nüfus)`, icon: u.kind, cost: u.cost, blocked, run: () => { const e = s.train(this.team, b.id, role); if (e) { this.hud.toast(e, true); this.audio.play('error'); } else this.audio.play('click'); } });
+        const u = s.unitDef(this.team, f.units[role]), pop = s.pop(this.team);
+        const p = price(u.cost), blocked = pop.used + u.pop > pop.cap ? `Nüfus dolu (${pop.used}/${pop.cap}): ${BUILDINGS[f.buildings.barracks].name} kur` : p.blocked;
+        out.push({ ...p, key, slot: SLOT[key]!, label: u.name, title: u.name, desc: `${u.desc} (${u.time} sn, ${u.pop} nüfus)`, icon: u.kind, blocked, run: () => say(s.train(this.team, b.id, role)) });
       };
       if (b.done && b.def.role === 'base') train('Q', 'worker');
       if (b.done && b.def.role === 'barracks') { train('Q', 'ranged'); train('W', 'tank'); train('E', 'siege'); train('R', 'special'); }
-      if (b.queue.length) out.push({ key: 'C', label: 'İptal', title: 'Son üretimi iptal et', desc: 'Kaynak tam iade edilir.', glyph: '↶', run: () => s.cancelTrain(this.team, b.id) });
-      if (b.def.role !== 'base') out.push({ key: 'X', label: b.done ? 'Sök' : 'İptal', title: b.done ? 'Binayı sök' : 'Şantiyeyi iptal et', desc: b.done ? "Maliyetin %40'ı iade edilir." : "Maliyetin %75'i iade edilir.", glyph: '✕', run: () => s.demolish(this.team, b.id) });
+      if (b.done && b.def.role === 'tech') {
+        for (const u of Object.values(UPGRADES)) if (u.faction === this.faction) {
+          const own = s.has(this.team, u.kind), run = b.research?.kind === u.kind ? b.research : null, err = s.researchError(this.team, b.id, u.kind);
+          out.push({
+            ...(own || run ? {} : price(u.cost)), ...(err ? { blocked: err } : {}), key: u.key, slot: SLOT[u.key]!, title: u.name, desc: `${u.desc} (kalıcı, ${u.time} sn)`, icon: u.kind,
+            label: own ? '✓ Alındı' : run ? `%${Math.floor((1 - run.left / u.time) * 100)}` : u.name, done: own, active: !!run, run: () => say(s.research(this.team, b.id, u.kind)),
+          });
+        }
+        train('R', 'support');
+      }
+      // Üretim yapan binada iptal hep aynı yerde durur; sıra boşken pasiftir.
+      if (b.done && b.def.role !== 'pipe' && b.def.role !== 'extractor' && b.def.role !== 'tower') {
+        const last = b.queue.length ? 'Son üretimi iptal et' : b.research ? 'Araştırmayı iptal et' : null;
+        out.push({ key: 'C', slot: SLOT.C, label: 'İptal', title: last ?? 'İptal', desc: last ? 'Kaynak tam iade edilir.' : 'Sırada üretim yok.', glyph: '↶', idle: !last, run: () => { if (last) { s.cancelTrain(this.team, b.id); this.audio.play('click'); } } });
+      }
+      if (b.def.role !== 'base') out.push({ key: 'X', slot: SLOT.X, label: b.done ? 'Sök' : 'İptal', title: b.done ? 'Binayı sök' : 'Şantiyeyi iptal et', desc: b.done ? "Maliyetin %40'ı iade edilir." : "Maliyetin %75'i iade edilir.", glyph: '✕', run: () => s.demolish(this.team, b.id) });
       return out;
     }
     const units = sel.filter((e): e is Unit => e.type === 'unit');
     if (!units.length) {
-      out.push({ key: 'F', label: 'İşçi', title: 'Boş işçi seç', desc: 'Boştaki işçiler arasında gezinir.', icon: f.units.worker, run: () => this.selectIdleWorker() });
-      out.push({ key: 'G', label: 'Ordu', title: 'Tüm orduyu seç', desc: 'Haritadaki bütün savaşçılar.', icon: f.units.ranged, run: () => this.selectArmy() });
+      out.push({ key: 'F', slot: SLOT.F, label: 'İşçi', title: 'Boş işçi seç', desc: 'Boştaki işçiler arasında gezinir.', icon: f.units.worker, run: () => this.selectIdleWorker() });
+      out.push({ key: 'G', slot: SLOT.G, label: 'Ordu', title: 'Tüm orduyu seç', desc: 'Haritadaki bütün savaşçılar.', icon: f.units.ranged, run: () => this.selectArmy() });
       return out;
     }
     const kind = this.activeKind(), act = units.filter((u) => u.kind === kind);
     if (act[0]!.def.role === 'worker') {
-      ([['Q', 'extractor'], ['W', 'pipe'], ['E', 'barracks'], ['R', 'tower']] as const).forEach(([key, role]) => {
+      ([['Q', 'extractor'], ['W', 'pipe'], ['E', 'barracks'], ['R', 'tower'], ['Y', 'tech']] as const).forEach(([key, role]) => {
         const d = BUILDINGS[f.buildings[role]];
-        out.push({ key, label: d.name, title: d.name, desc: d.desc, icon: d.kind, cost: d.cost, blocked: s.canAfford(this.team, d.cost) ? null : 'Kaynak yetersiz', active: this.mode.t === 'place' && this.mode.kind === d.kind, run: () => this.beginPlace(role) });
+        out.push({ ...price(d.cost), key, slot: SLOT[key]!, label: d.name, title: d.name, desc: d.desc, icon: d.kind, active: this.mode.t === 'place' && this.mode.kind === d.kind, run: () => this.beginPlace(role) });
       });
-      out.push({ key: 'T', label: 'Tamir', title: 'En yakın hasarı tamir et', desc: 'Sağ tıkla belirli bir binayı da seçebilirsin.', glyph: '✚', run: () => this.repairNearest(units) });
+      out.push({ key: 'T', slot: SLOT.T, label: 'Tamir', title: 'En yakın hasarı tamir et', desc: 'Sağ tıkla belirli bir binayı da seçebilirsin.', glyph: '✚', run: () => this.repairNearest(units) });
     }
     const list = act.filter((u) => u.def.spells);
     if (list.length) for (const spell of list[0]!.def.spells!) {
-      const d = SPELLS[spell], left = Math.ceil(Math.min(...list.map((u) => u.spells[spell]))), n = list.filter((u) => !s.spellError(u, spell)).length, err = n ? null : s.spellError(list[0]!, spell);
+      const d = SPELLS[spell], left = Math.ceil(Math.min(...list.map((u) => u.spells[spell]))), n = list.filter((u) => !s.spellError(u, spell)).length, err = n ? null : s.spellError(list[0]!, spell), fixed = spell === 'flame', auto = fixed || list.some((u) => !u.manual[spell]), cd = s.spellCooldown(this.team, spell);
       out.push({
-        key: d.key, label: left > 0 ? `${left} sn` : err ? 'Gaz doluyor' : list.length > 1 ? `Hazır ×${n}` : 'Hazır', title: d.name, desc: d.desc + (d.cooldown ? ` (${d.cooldown} sn bekleme)` : ''), icon: spell,
+        key: d.key, slot: SLOT[d.key]!, auto, label: left > 0 ? `${left} sn` : err ? 'Gaz doluyor' : list.length > 1 ? `Hazır ×${n}` : 'Hazır', title: d.name, desc: d.desc + (cd ? ` (${+cd.toFixed(1)} sn bekleme)` : '') + (fixed ? ' OTO: temel saldırıdır, menzildeki düşmana hep kendisi atar; tuşla hedefini sen seçersin.' : auto ? ' OTO: çatışmada kendisi atar, tuşla sen de atabilirsin. Elle kullanım için OTO yazısına ya da sağ tıkla.' : ' ELLE: yalnızca sen atarsın. Otomatiğe almak için ELLE yazısına ya da sağ tıkla.'), icon: spell,
         blocked: left > 0 ? 'Bekleme süresinde' : err ? 'Gaz doluyor' : null, active: this.mode.t === 'cast' && this.mode.spell === spell,
+        toggle: () => {
+          if (fixed) { this.hud.toast('Alev Akışı temel saldırıdır, hep otomatik kalır'); return; }
+          s.setAuto(this.team, list.map((u) => u.id), spell, !auto); this.audio.play('click');
+          this.hud.toast(`${d.name}: ${auto ? 'elle kullanım' : 'otomatik kullanım'}`);
+        },
         run: () => { if (err) { this.hud.toast(err, true); this.audio.play('error'); } else { this.mode = { t: 'cast', spell }; this.audio.play('click'); } },
       });
     }
     if (units.some((u) => u.def.role !== 'worker'))
-      out.push({ key: 'A', label: 'Saldır', title: 'Saldırarak yürü', desc: 'Yolda karşılaşılan düşmana girer.', glyph: '⚔', active: this.mode.t === 'attack', run: () => { this.mode = { t: 'attack' }; } });
-    out.push({ key: 'S', label: 'Dur', title: 'Dur', desc: 'Emri iptal eder, yerinde savunur.', glyph: '■', run: () => { s.stop(this.team, this.ids()); this.audio.play('order'); } });
+      out.push({ key: 'A', slot: SLOT.A, label: 'Saldır', title: 'Saldırarak yürü', desc: 'Yolda karşılaşılan düşmana girer.', glyph: '⚔', active: this.mode.t === 'attack', run: () => { this.mode = { t: 'attack' }; } });
+    out.push({ key: 'S', slot: SLOT.S, label: 'Dur', title: 'Dur', desc: 'Emri iptal eder, yerinde savunur.', glyph: '■', run: () => { s.stop(this.team, this.ids()); this.audio.play('order'); } });
     return out;
   }
   private repairNearest(units: Unit[]): void {

@@ -2,11 +2,16 @@
 <html lang="tr">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
   <title>Mizan vs. Emanet — Aralık</title>
   <link rel="icon" href="data:," />
+  <meta name="theme-color" content="#1b1230" />
+  <!-- Stil ve betik gelene (ya da hiç gelmeyene) kadar çıplak form yerine koyu bir yükleme ekranı. -->
+  <style>html{background:#1b1230;color:#f6e7cf;font-family:"Trebuchet MS",system-ui,sans-serif}html:not(.hazir) body>:not(#yukle){visibility:hidden}#yukle{position:fixed;inset:0;display:grid;place-content:center;padding:24px;text-align:center;font-size:18px}.hazir #yukle{display:none}</style>
 </head>
 <body>
+  <div id="yukle"><noscript>Oyun için JavaScript gerekli.</noscript><span id="yukleT">Yükleniyor…</span></div>
+  <script>addEventListener("error",function(e){if(e.target&&e.target.tagName==="SCRIPT")document.getElementById("yukleT").textContent="Oyun dosyaları yüklenemedi. Sayfayı yenile."},true)</script>
   <canvas id="view" tabindex="0" aria-label="Oyun alanı"></canvas>
   <div id="marquee"></div>
   <div id="edge"></div>
@@ -22,10 +27,10 @@
 
   <header id="top">
     <div class="chip res" id="resources">
-      <span class="r main" title=""><b id="mainIcon"></b><strong id="main">0</strong><small id="mainInc"></small></span>
-      <span class="r dem" title="Dem"><b>◆</b><strong id="dem">0</strong><small id="demInc"></small></span>
-      <span class="r pop" title="Nüfus"><b>♟</b><strong id="pop">0/0</strong></span>
-      <span class="r mis" id="misWrap" title="Toplam tekleme · şu an girişim altındaki birimler"><b>ϟ</b><strong id="mis">0</strong><small id="misNow"></small></span>
+      <span class="r main"><b id="mainIcon"></b><strong id="main">0</strong><small id="mainInc"></small></span>
+      <span class="r dem"><b>◆</b><strong id="dem">0</strong><small id="demInc"></small></span>
+      <span class="r pop"><b>♟</b><strong id="pop">0/0</strong></span>
+      <span class="r mis" id="misWrap"><b>ϟ</b><strong id="mis">0</strong><small id="misNow"></small></span>
     </div>
     <div class="chip" id="storm" role="status" title="Dem üretimi +%25 · boru ağı dışındaki makinelerde tekleme +%6 · Arif büyüleri %15 daha sık" hidden><span id="stormT"></span><strong id="stormN"></strong><i id="stormB"></i></div>
     <div class="chip time">
@@ -35,7 +40,7 @@
       <button data-speed="1.5" title="1.5× hız">1.5×</button>
       <button data-speed="2" title="2× hız">2×</button>
       <button id="bMute" title="Ses ve görüntü ayarları (M: sesi kapat)" aria-expanded="false" aria-controls="settings">♪</button>
-      <button id="bHelp" title="Yardım (F1)">?</button>
+      <button id="bHelp" title="Yardım: oyunu durdurur (? ya da F1)">?</button>
     </div>
   </header>
 
@@ -46,6 +51,8 @@
   </div>
   <ol id="goals"></ol>
   <div id="pauseTag">TAKTİK DURAKLATMA <small>emir verebilirsin · SPACE ile sürdür</small></div>
+  <div id="ipucu" role="status"></div>
+  <button id="hat" hidden><b>!</b><span id="hatT"></span><span class="git">Git ve onar<kbd>H</kbd></span></button>
   <div id="toast" role="status"></div>
 
   <section id="card">
@@ -59,13 +66,20 @@
   <div id="mini"><canvas id="minimap" width="236" height="236" aria-label="Minimap"></canvas></div>
 
   <dialog id="help">
-    <h2>Mizan vs. Emanet <small>Aralık</small></h2>
+    <h2>Yardım <small>oyun durdu, kapatınca aynı hızla sürer</small></h2>
+    <dl class="dokun">
+      <dt>Dokun</dt><dd>Birim seç; seçiliyken boş yere dokun: yürü, düşmana dokun: saldır</dd>
+      <dt>Çift dokun</dt><dd>Ekrandaki aynı tür birimler</dd>
+      <dt>Tek parmak sürükle · iki parmak</dt><dd>Kamerayı kaydır · yakınlaştır</dd>
+      <dt>Basılı tut ve sürükle</dt><dd>Kutu seçimi</dd>
+      <dt>Basılı tut ve bırak</dt><dd>Emir ver; kışla seçiliyse toplanma noktası</dd>
+    </dl>
     <div class="cols">
       <dl>
         <dt>Sol tık / sürükle</dt><dd>Seç · kutu seçimi (çift tık: aynı tür)</dd>
         <dt>Sağ tık</dt><dd>Yürü · saldır · tamir · inşaya katıl · toplanma noktası</dd>
         <dt>A / S</dt><dd>Saldırarak yürü / dur</dd>
-        <dt>Q W E R · T · C</dt><dd>Seçime göre bina, birim veya büyü · tamir · üretimi iptal</dd>
+        <dt>Q W E R Y · T · C</dt><dd>Seçime göre bina, birim, büyü veya yükseltme · tamir · iptal</dd>
         <dt>Shift + tık</dt><dd>Hat zinciri döşe (ya da sürükle)</dd>
         <dt>SPACE</dt><dd>Taktik duraklatma</dd>
       </dl>
@@ -76,19 +90,20 @@
         <dt>1–3 · Ctrl/Shift + 1–3</dt><dd>Kontrol grubu çağır · ata</dd>
         <dt>F / G</dt><dd>Boş işçi / tüm ordu</dd>
         <dt>Tab</dt><dd>Karma seçimde sıradaki birim türü (büyüleri kullan)</dd>
-        <dt>H</dt><dd>Son saldırı noktasına git</dd>
+        <dt>H</dt><dd>Kırık hatta git ve onar · yoksa son saldırı noktasına git</dd>
         <dt>Esc</dt><dd>Vazgeç</dd>
       </dl>
     </div>
     <p><b>Tekleme:</b> Dem alanındaki veya Emanet isabeti alan Mizan makineleri %25–35 yavaşlar, atışlarının %18'i boşa düşer. Bağlı <b>Boru Hattı</b> ve <b>Otomat</b> çevresindeki amber basınç alanı bu oranı yarıya indirir, içine giren Emanet savaşçılarını da %15 yavaşlatır.</p>
     <p><b>Arazi:</b> Menzilliler yüksekten alçağa +%15 menzil ve hasar kazanır. Orta meydanda 6 sn rakipsiz duran taraf sürekli gelir alır. Kırılan hat parçası 3 sn çevresini yavaşlatır.</p>
     <p><b>Dem Fırtınası:</b> 2,5–3,5 dakikada bir 30 sn sürer. Dem üretimi %25 artar, boru ağı dışındaki makinelerin tekleme riski +%6 olur, Arif büyüleri %15 daha sık hazır olur.</p>
-    <p><b>Arif</b> (Tekke, R): <b>Q</b> Ateş Topu, <b>W</b> Zincir Yıldırım; ardından hedefe sol tık. Emir verilmezse büyülerini kendisi kullanır. Boru alanında bekleme süreleri %20 uzar.</p>
+    <p><b>Teknoloji</b> (işçi, Y): Mizan <b>Dökümhane</b>, Emanet <b>Hikmet Ocağı</b> kurar; üç kalıcı yükseltme (Q, W, E) ve bir destek birimi (R) verir. <b>Paratoner</b> Zincir Yıldırım’ı emer, çevresini topraklar, çatışma dışında makineleri tamir eder. <b>Şifacı</b> yakındaki yaralıları iyileştirir, sönümlemeyi yarıya indirir.</p>
+    <p><b>Arif</b> (Tekke, R): <b>Q</b> Ateş Topu, <b>W</b> Zincir Yıldırım; ardından hedefe sol tık. Düğmede <b>OTO</b> yazarken büyüyü kendisi de atar; sağ tıkla <b>ELLE</b> yaparsan yalnızca sen atarsın. Boru alanında bekleme süreleri %20 uzar.</p>
     <p><b>Kıvılcım Arabası</b> (Kışla, R): <b>Q</b> Alev Akışı (gaz bitene dek kesintisiz), <b>W</b> Kor Duvarı (3,5 sn yanan şerit). Biten gaz %35'e dolana kadar alev çıkmaz; bağlı boru yanında %40 hızlı dolar.</p>
     <div class="row">
       <button data-go="lobby">Lobiye dön</button>
       <button data-go="again">Baştan başla</button>
-      <button id="bClose" class="go">Oyuna dön</button>
+      <button id="bClose" class="go" autofocus>Oyuna dön</button>
     </div>
   </dialog>
   <dialog id="over"><h2 id="overT" tabindex="-1" autofocus></h2><p id="overS"></p><dl id="overBig"></dl><table id="overRows"></table><div class="row"><button data-go="lobby">Lobiye Dön</button><button data-go="swap">Taraf Değiştir</button><button data-go="again" class="go">Tekrar Oyna</button></div></dialog>

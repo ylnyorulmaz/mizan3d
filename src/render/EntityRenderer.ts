@@ -254,6 +254,18 @@ export class EntityRenderer {
       this.vfx.glow(m.x, m.y, m.z, 0xff8a35, 0.95 * hold, 0.25 + 0.7 * hot); this.vfx.glow(m.x, m.y, m.z, 0x35d6d0, 0.95 * hold, 0.95 - 0.7 * hot);
       for (let i = 0; i < 2; i++) { const q = now * 5 + i * Math.PI + u.id; this.vfx.glow(m.x + Math.cos(q) * 0.26, m.y + Math.sin(q * 0.7) * 0.1, m.z + Math.sin(q) * 0.26, i ? 0xffc27a : 0x9ffff4, 0.24, 1, TILE.star); }
     }
+    if (u.kind === 'paratoner' && !dead) {
+      // Direk ucu: hazırken mavi-beyaz çıtırtı, boşalınca sönük bakır.
+      const s = Math.sin(yaw), c = Math.cos(yaw), tx = x - s * 0.32, tz = z - c * 0.32, ready = u.rodAt <= now;
+      this.vfx.glow(tx, y + 2.72, tz, ready ? 0x8fdcff : 0xff8a4a, ready ? 0.55 + 0.1 * Math.sin(now * 7 + u.id) : 0.3, ready ? 0.9 : 0.5);
+      if (ready && this.vfx.chance(3)) this.vfx.glow(tx, y + 2.72, tz, 0xffffff, 0.8, 1, TILE.star, Math.random() * 3);
+      for (const id of u.aid) { const p = this.poses.get(id); if (p && this.vfx.chance(5)) this.vfx.weld(p.x + (Math.random() - 0.5) * 0.6, p.y + 0.5 + Math.random() * 0.6, p.z + (Math.random() - 0.5) * 0.6, true); }
+    }
+    if (u.kind === 'sifaci' && !dead) {
+      const m = this.muzzle(u, x, z, yaw);
+      this.vfx.glow(m.x, m.y, m.z, 0x4ff0e6, 0.9 + 0.12 * Math.sin(now * 3 + u.id), 0.75); this.vfx.glow(m.x, m.y, m.z, 0xffd98a, 0.4, 0.8);
+      for (const id of u.aid) { const e = this.sim.unit(id); if (e && this.sim.entityVisible(this.team, e)) this.vfx.healBeam(u.id * 7 + id, m, e.px + (e.x - e.px) * a, this.sim.map.heightAt(e.x, e.z) + 0.8, e.pz + (e.z - e.pz) * a); }
+    }
     if (walk && this.vfx.chance(1.5)) this.vfx.dust(x, y, z, 1);
     if (u.inter.active && def.mechanical && !dead) this.vfx.static(u.id, x, y, z, def.radius + 0.22);
   }
@@ -308,7 +320,7 @@ export class EntityRenderer {
       if (v.spin) {
         const s = v.parts.spin!;
         v.spin.visible = b.done;
-        const rate = b.done ? s.speed * (b.def.role === 'extractor' && !b.linked ? 0.55 : 1) * b.inter.rate : 0;
+        const rate = b.done ? s.speed * (b.def.role === 'extractor' && !b.linked ? 0.55 : b.research ? 3 : 1) * b.inter.rate : 0;
         if (s.aim) {
           let d = b.face - v.spin.rotation.y;
           d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -317,7 +329,7 @@ export class EntityRenderer {
         if (s.float) v.spin.position.y = s.p[1] + Math.sin(time * 1.6 + b.id) * s.float;
       }
       if (working && vis && v.parts.vents.length) {
-        v.ventT -= dt * (b.queue.length || b.def.role === 'extractor' ? 1.6 : 1);
+        v.ventT -= dt * (b.research ? 2.4 : b.queue.length || b.def.role === 'extractor' ? 1.6 : 1);
         if (v.ventT <= 0) {
           v.ventT = 0.3;
           const p = v.parts.vents[Math.floor(Math.random() * v.parts.vents.length)]!;
@@ -419,17 +431,17 @@ export class EntityRenderer {
         const i = Math.floor(s), t = s - i;
         const x = f.pts[i * 2]! * (1 - t) + f.pts[i * 2 + 2]! * t, z = f.pts[i * 2 + 1]! * (1 - t) + f.pts[i * 2 + 3]! * t;
         if (f.team !== this.team && !this.sim.isVisible(this.team, x, z)) continue;
-        const y = Math.max(this.sim.map.heightAt(x, z), -0.42) + (f.mizan ? 0.5 : 0.2);
-        this.vfx.glow(x, y, z, f.mizan ? 0xff9a30 : 0x35d6d0, 1.05, 0.95);
-        this.vfx.glow(x, y, z, f.mizan ? 0xffe9c0 : 0xd8fff8, 0.4, 0.95);
+        const y = Math.max(this.sim.map.heightAt(x, z), -0.42) + (f.mizan ? 0.24 : 0.1);
+        this.vfx.glow(x, y, z, f.mizan ? 0xff9a30 : 0x35d6d0, 0.72, 0.9);
+        this.vfx.glow(x, y, z, f.mizan ? 0xffe9c0 : 0xd8fff8, 0.28, 0.95);
         // Nabzın sönümlenen kuyruğu
         for (let q = 1; q <= 3; q++) {
           const w = s - q * 0.2;
           if (w < 0) break;
           const wi = Math.floor(w), wt = w - wi;
-          this.vfx.glow(f.pts[wi * 2]! * (1 - wt) + f.pts[wi * 2 + 2]! * wt, y, f.pts[wi * 2 + 1]! * (1 - wt) + f.pts[wi * 2 + 3]! * wt, f.mizan ? 0xff7a20 : 0x25a6b8, 0.6 - q * 0.12, 0.6 - q * 0.13);
+          this.vfx.glow(f.pts[wi * 2]! * (1 - wt) + f.pts[wi * 2 + 2]! * wt, y, f.pts[wi * 2 + 1]! * (1 - wt) + f.pts[wi * 2 + 3]! * wt, f.mizan ? 0xff7a20 : 0x25a6b8, 0.42 - q * 0.08, 0.6 - q * 0.13);
         }
-        if (f.mizan && this.vfx.chance(0.7)) this.vfx.steam(x, y, z, 0.45);
+        if (f.mizan && this.vfx.chance(0.5)) this.vfx.steam(x, y, z, 0.3);
       }
     }
   }

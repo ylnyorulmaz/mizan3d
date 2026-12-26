@@ -1,4 +1,4 @@
-import { ALERT, CENTER, type Faction } from '../config/balance.ts';
+import { ALERT, BREAK, CENTER, type Faction } from '../config/balance.ts';
 import { MAP_SIZE, WATER_Y, type GameMap } from '../sim/MapGen.ts';
 import type { Game } from '../Game.ts';
 
@@ -110,6 +110,12 @@ export class Minimap {
       const q = (a.t * 1.7) % 1;
       g.strokeStyle = `rgba(255,50,30,${1 - q * 0.8})`; g.lineWidth = 1;
       g.beginPath(); g.arc(a.x, a.z, 1.5 + q * 5, 0, 7); g.stroke();
+    }
+    // Kırılan hat: 5 sn parlak, yanıp sönen halka.
+    for (const b of this.game.breaks) if (b.t < BREAK.ring) {
+      const q = (b.t * 1.6) % 1;
+      g.lineWidth = 1.5; g.strokeStyle = `rgba(255,226,120,${0.55 + 0.45 * Math.sin(b.t * 13)})`; g.beginPath(); g.arc(b.x, b.z, 2.4, 0, 7); g.stroke();
+      g.lineWidth = 1.1; g.strokeStyle = `rgba(255,110,40,${1 - q})`; g.beginPath(); g.arc(b.x, b.z, 2.4 + q * 5, 0, 7); g.stroke();
     }
     // Son saldırı noktası: H ile gidilene ya da süresi dolana dek kırmızı ünlem
     const la = this.game.lastAttack;

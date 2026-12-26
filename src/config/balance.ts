@@ -1,13 +1,14 @@
 /** Tüm oynanış sayıları burada. Sim ve HUD yalnızca bu dosyadan okur. */
 
 export type Faction = 'mizan' | 'emanet';
-export type UnitRole = 'worker' | 'ranged' | 'tank' | 'siege' | 'special';
+export type UnitRole = 'worker' | 'ranged' | 'tank' | 'siege' | 'special' | 'support';
 export type SpellKind = 'fireball' | 'chain' | 'flame' | 'firewall';
-export type BuildingRole = 'base' | 'extractor' | 'pipe' | 'barracks' | 'tower';
-export type UnitKind = 'tesisatci' | 'tufekci' | 'otomat' | 'batarya' | 'kivilcim' | 'murit' | 'sahit' | 'muhafiz' | 'golem' | 'arif';
+export type BuildingRole = 'base' | 'extractor' | 'pipe' | 'barracks' | 'tower' | 'tech';
+export type UnitKind = 'tesisatci' | 'tufekci' | 'otomat' | 'batarya' | 'kivilcim' | 'paratoner' | 'murit' | 'sahit' | 'muhafiz' | 'golem' | 'arif' | 'sifaci';
+export type UpgradeKind = 'yalitim' | 'basinc' | 'zirh' | 'rezonans' | 'muhur' | 'kalkan';
 export type BuildingKind =
-  | 'mizanUssu' | 'sondaj' | 'boru' | 'kisla' | 'tazyik'
-  | 'emanetUssu' | 'mabet' | 'kanal' | 'tekke' | 'nobet';
+  | 'mizanUssu' | 'sondaj' | 'boru' | 'kisla' | 'tazyik' | 'dokumhane'
+  | 'emanetUssu' | 'mabet' | 'kanal' | 'tekke' | 'nobet' | 'hikmet';
 
 export interface Cost { main: number; dem: number }
 
@@ -196,14 +197,75 @@ export const CASTING = {
   recover: 0.55,
   /** Otomatik kullanım: hedef değerleri toplamı en az bu olmalı. */
   autoMin: 2,
-  autoWeight: { worker: 0.6, ranged: 1, tank: 1.5, siege: 1.5, special: 1.5, building: 2, pipe: 0.4 },
+  autoWeight: { worker: 0.6, ranged: 1, tank: 1.5, siege: 1.5, special: 1.5, support: 1.5, building: 2, pipe: 0.4 },
   /** Alev menzilinde düşman varken Kor Duvarı için gereken kalabalık. */
   autoMinClose: 3,
   /** Manuel yıldırımda tıklanan noktanın çevresinde hedef arama yarıçapı. */
   snap: 1.6,
 };
 
-export const FORMATION = { gap: 1.05, heavyGap: 1.3, rowDepth: 1.25, arc: 0.055, rearPace: 0.94, softMargin: 0.24, softPush: 0.06 };
+/** Kalıcı yükseltmeler: teknoloji binasında tek tek araştırılır, bina yıkılsa da kalır. */
+export interface UpgradeDef { kind: UpgradeKind; faction: Faction; key: 'Q' | 'W' | 'E'; name: string; desc: string; cost: Cost; time: number }
+export const UPGRADES: Record<UpgradeKind, UpgradeDef> = {
+  yalitim: { kind: 'yalitim', faction: 'mizan', key: 'Q', name: 'Kıvılcım Yalıtımı', desc: 'Bütün Mizan birimlerinin tekleme riski %40 azalır.', cost: { main: 200, dem: 120 }, time: 25 },
+  basinc: { kind: 'basinc', faction: 'mizan', key: 'W', name: 'Yüksek Basınç', desc: 'Bağlı boruların topraklama yarıçapı +%25, Tazyik Kulesi atış hızı +%15.', cost: { main: 220, dem: 140 }, time: 30 },
+  zirh: { kind: 'zirh', faction: 'mizan', key: 'E', name: 'Perçinli Zırh', desc: 'Otomat, Raylı Batarya ve Kıvılcım Arabası: +2 zırh, +25 can.', cost: { main: 250, dem: 150 }, time: 35 },
+  rezonans: { kind: 'rezonans', faction: 'emanet', key: 'Q', name: 'Derin Rezonans', desc: 'Mabet, Dem Kanalı ve Nöbet Taşı Dem alanı yarıçapı +%25.', cost: { main: 200, dem: 120 }, time: 40 },
+  muhur: { kind: 'muhur', faction: 'emanet', key: 'W', name: 'Arif Mührü', desc: 'Ateş Topu ve Zincir Yıldırım: %20 kısa bekleme, +%15 hasar.', cost: { main: 220, dem: 140 }, time: 50 },
+  kalkan: { kind: 'kalkan', faction: 'emanet', key: 'E', name: 'Kadim Kalkan', desc: 'Kalkanlı Muhafız ve Mühür Golemi: +2 zırh, +30 can.', cost: { main: 250, dem: 150 }, time: 60 },
+};
+export const UPGRADE_FX = {
+  /** Kıvılcım Yalıtımı: kalan tekleme oranı. */
+  misfire: 0.6,
+  /** Yüksek Basınç. */
+  groundRadius: 1.25, towerRate: 1.15,
+  /** Derin Rezonans: yalnızca binalar. */
+  resonance: 1.25,
+  /** Arif Mührü. */
+  spellCooldown: 0.8, spellDamage: 1.15,
+  /** Zırh yükseltmeleri. */
+  armor: {
+    zirh: { kinds: ['otomat', 'batarya', 'kivilcim'], armor: 2, hp: 25 },
+    kalkan: { kinds: ['muhafiz', 'golem'], armor: 2, hp: 30 },
+  } as Partial<Record<UpgradeKind, { kinds: UnitKind[]; armor: number; hp: number }>>,
+};
+
+/** Destek birimleri: sürekli iyileştirme/tamir, topraklama ve sönümleme koruması. */
+export const SUPPORT = {
+  /** Aynı hedefi iki destek birimi birden iyileştiremez. `calm`: hedefin son isabetten sonra beklemesi gereken süre. */
+  aid: {
+    paratoner: { radius: 4.5, hp: 8, targets: 3, calm: 3 },
+    sifaci: { radius: 5, hp: 3, targets: 2, calm: 0 },
+  } as Partial<Record<UnitKind, { radius: number; hp: number; targets: number; calm: number }>>,
+  /** Boştaki destek birimi bu uzaklıktaki yaralıya kendiliğinden yürür. */
+  seek: 8,
+  /** Paratoner: taşınan topraklama alanı ve yıldırım emme (alınan hasar oranı, yeniden hazır olma süresi). */
+  groundRadius: 2.8,
+  rod: { radius: 6, damage: 0.3, recharge: 3 },
+  /** Şifacı — Denge Nefesi: çevresindeki Emanet biriminde sönümleme etkisinin kalan oranı. */
+  breath: { radius: 4.5, factor: 0.5 },
+};
+
+/** Kırılan hat uyarısı: halka süresi, bildirimin ekranda kalması ve aynı olayda toplanan parçaların uzaklığı. */
+export const BREAK = { ring: 5, notice: 14, near: 14 };
+/** İlk-maç ipucunun ekranda kalma süresi (sn). */
+export const TIP_SECONDS = 4;
+
+/** Bölge toprağı (yalnız görsel): güncelleme aralığı, tam yayılma ve solma süresi (sn), fırça ölçüleri. */
+export const BLIGHT = { every: 0.5, grow: 7, fade: 24, building: 3.6, soft: 2 };
+
+/** Birim rozetleri. `boon`: birimin yararına mı? */
+export type StatusKind = 'tekleme' | 'sonumleme' | 'yavaslama' | 'yuksek';
+export const STATUS: Record<StatusKind, { name: string; color: string; boon: boolean }> = {
+  tekleme: { name: 'Tekleme', color: '#48d1cc', boon: false },
+  sonumleme: { name: 'Sönümleme', color: '#f6a93b', boon: false },
+  yavaslama: { name: 'Yavaşlama', color: '#b9a4d8', boon: false },
+  yuksek: { name: 'Yüksek arazi', color: '#ffe08a', boon: true },
+};
+
+export const FORMATION = { gap: 1.05, heavyGap: 1.3, rowDepth: 1.25, arc: 0.055, rearPace: 0.94, softMargin: 0.3, softPush: 0.08,
+  /** Sıkışan birim hedefe bu kadar yakınsa durur; değilse en çok `maxTries` kez yeniden yol arar. */
+  giveUp: 4, maxTries: 12 };
 
 export const AI = {
   graceSeconds: 90,
@@ -231,6 +293,10 @@ export const AI = {
   siegePerArmy: 0.2,
   /** Arif / Kıvılcım Arabası: her eşikte istenen sayı bir artar; ordu en az specialMinArmy olmalı. */
   specialAt: [270, 480], specialMinArmy: 6, casterBehind: 2.6,
+  /** Teknoloji binası, yükseltme sayısı ve aralığı; bu kaynak ordu `techArmy` büyüklüğündeyken biriktirilir. */
+  techAt: 240, techArmy: 8, upgrades: 3, upgradeEvery: 70,
+  /** Destek birimi: her `supportPer` askere bir tane, en çok `maxSupport`. */
+  supportPer: 9, maxSupport: 2,
   /** Hat sabotajı: `sabotageAt` sonrası her `sabotageEvery` sn'de `sabotageSize` birim düşman hattına yollanır (0 = yapmaz). */
   sabotageAt: 0, sabotageEvery: 60, sabotageSize: 0,
 };
@@ -244,6 +310,7 @@ export const AI_LEVELS: Record<Difficulty, { name: string; desc: string; cfg: Pa
       graceSeconds: 180, centerAt: 240, thinkEvery: 20, waveInterval: 130, firstWaveSize: 2, waveGrowth: 1, maxWave: 9,
       armyPace: 26, armyCap: 18, allInAt: 1300, allInSize: 14, secondNodeAt: 330, thirdNodeAt: 800, expandAt: 500, maxBarracks: 2,
       centerSquad: 2, centerSquadPace: 600, towersAt: [320, 700], siegeAt: 420, siegePerArmy: 0.12, specialAt: [600],
+      techAt: 600, upgrades: 1, maxSupport: 1,
     },
   },
   usta: { name: 'Usta', desc: 'Dengeli ekonomi ve düzenli dalgalar', cfg: {} },
@@ -252,8 +319,8 @@ export const AI_LEVELS: Record<Difficulty, { name: string; desc: string; cfg: Pa
     cfg: {
       graceSeconds: 100, centerAt: 60, waveInterval: 75, firstWaveSize: 6, waveGrowth: 4, maxWave: 30,
       armyPace: 8, armyCap: 46, allInAt: 420, allInSize: 22, workers: 4, secondNodeAt: 60, thirdNodeAt: 150, expandAt: 120, barracksPerMain: 380, maxBarracks: 5,
-      centerSquad: 4, centerSquadPace: 130, towersAt: [130, 260, 380], siegeAt: 130, specialAt: [220, 400],
-      sabotageAt: 130, sabotageEvery: 90, sabotageSize: 2,
+      centerSquad: 4, centerSquadPace: 130, towersAt: [130, 260, 380], siegeAt: 220, siegePerArmy: 0.14, specialAt: [220, 400],
+      sabotageAt: 130, sabotageEvery: 90, sabotageSize: 2, techAt: 240, maxSupport: 3,
     },
   },
 };
@@ -301,6 +368,13 @@ export const UNITS: Record<UnitKind, UnitDef> = {
     damage: 7, cooldown: 0.2, range: 3.9, mechanical: true, disrupt: 0, spells: ['flame', 'firewall'], gas: true,
     cost: { main: 120, dem: 70 }, time: 17, pop: 2,
   },
+  paratoner: {
+    kind: 'paratoner', faction: 'mizan', role: 'support', name: 'Paratoner',
+    desc: 'Yıldırımı üstüne çeker, çevresini topraklar, çatışma dışında makineleri tamir eder.',
+    hp: 115, armor: 0, speed: 2.2, radius: 0.34, sight: 8,
+    damage: 10, cooldown: 1.4, range: 5, mechanical: false, disrupt: 0,
+    cost: { main: 100, dem: 55 }, time: 14, pop: 1,
+  },
   murit: {
     kind: 'murit', faction: 'emanet', role: 'worker', name: 'Mürit',
     desc: 'Bina kurar, Dem Kanalı çeker, onarır.',
@@ -337,6 +411,13 @@ export const UNITS: Record<UnitKind, UnitDef> = {
     damage: 6, cooldown: 1.6, range: 6, mechanical: false, disrupt: 0, spells: ['fireball', 'chain'],
     cost: { main: 120, dem: 70 }, time: 18, pop: 2,
   },
+  sifaci: {
+    kind: 'sifaci', faction: 'emanet', role: 'support', name: 'Şifacı',
+    desc: 'Yakındaki yaralıları iyileştirir; çevresinde sanayi sönümlemesi yarıya iner.',
+    hp: 80, armor: 0, speed: 2.3, radius: 0.34, sight: 8,
+    damage: 5, cooldown: 1.6, range: 5, mechanical: false, disrupt: 0,
+    cost: { main: 100, dem: 55 }, time: 14, pop: 1,
+  },
 };
 
 export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
@@ -353,7 +434,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   boru: {
     kind: 'boru', faction: 'mizan', role: 'pipe', name: 'Boru Hattı',
     desc: 'Sondajı Üsse bağlar, yakınındakileri topraklar. Shift+Tık: zincir döşe.',
-    hp: 90, size: 1, sight: 2.5, height: 0.5, cost: { main: 10, dem: 0 }, time: 0.9, popCap: 0, mechanical: false,
+    hp: 90, size: 1, sight: 2.5, height: 0.3, cost: { main: 10, dem: 0 }, time: 0.9, popCap: 0, mechanical: false,
   },
   kisla: {
     kind: 'kisla', faction: 'mizan', role: 'barracks', name: 'Kışla',
@@ -365,6 +446,11 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     desc: 'Seri buhar topu. Bağlı Boru Hattına bitişikse %25 hızlı atar.',
     hp: 520, size: 2, sight: 8.5, height: 2.7, cost: { main: 110, dem: 30 }, time: 11, popCap: 0, mechanical: true,
     weapon: { damage: 10, cooldown: 0.75, range: 7, disrupt: 0, projectileSpeed: 0, linkedRate: 1.25 },
+  },
+  dokumhane: {
+    kind: 'dokumhane', faction: 'mizan', role: 'tech', name: 'Dökümhane',
+    desc: 'Üç kalıcı yükseltme (Q, W, E) araştırır, Paratoner (R) üretir.',
+    hp: 640, size: 3, sight: 7, height: 3, cost: { main: 160, dem: 80 }, time: 18, popCap: 0, mechanical: true,
   },
   emanetUssu: {
     kind: 'emanetUssu', faction: 'emanet', role: 'base', name: 'Emanet Üssü',
@@ -379,7 +465,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   kanal: {
     kind: 'kanal', faction: 'emanet', role: 'pipe', name: 'Dem Kanalı',
     desc: 'Mabedi Üsse bağlar, hafif Dem alanı yayar. Shift+Tık: zincir döşe.',
-    hp: 90, size: 1, sight: 2.5, height: 0.3, cost: { main: 10, dem: 0 }, time: 0.9, popCap: 0, mechanical: false,
+    hp: 90, size: 1, sight: 2.5, height: 0.18, cost: { main: 10, dem: 0 }, time: 0.9, popCap: 0, mechanical: false,
   },
   tekke: {
     kind: 'tekke', faction: 'emanet', role: 'barracks', name: 'Tekke',
@@ -392,6 +478,11 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     hp: 500, size: 2, sight: 8.5, height: 3.1, cost: { main: 110, dem: 30 }, time: 11, popCap: 0, mechanical: false,
     weapon: { damage: 32, cooldown: 2.4, range: 7.5, disrupt: 3, projectileSpeed: 6.5, linkedRate: 1 },
   },
+  hikmet: {
+    kind: 'hikmet', faction: 'emanet', role: 'tech', name: 'Hikmet Ocağı',
+    desc: 'Üç kalıcı yükseltme (Q, W, E) araştırır, Şifacı (R) yetiştirir.',
+    hp: 620, size: 3, sight: 7, height: 3.2, cost: { main: 160, dem: 80 }, time: 18, popCap: 0, mechanical: false,
+  },
 };
 
 export const FACTIONS: Record<Faction, {
@@ -400,12 +491,12 @@ export const FACTIONS: Record<Faction, {
 }> = {
   mizan: {
     name: 'Mizan', main: 'Verim', mainIcon: '⚙',
-    units: { worker: 'tesisatci', ranged: 'tufekci', tank: 'otomat', siege: 'batarya', special: 'kivilcim' },
-    buildings: { base: 'mizanUssu', extractor: 'sondaj', pipe: 'boru', barracks: 'kisla', tower: 'tazyik' },
+    units: { worker: 'tesisatci', ranged: 'tufekci', tank: 'otomat', siege: 'batarya', special: 'kivilcim', support: 'paratoner' },
+    buildings: { base: 'mizanUssu', extractor: 'sondaj', pipe: 'boru', barracks: 'kisla', tower: 'tazyik', tech: 'dokumhane' },
   },
   emanet: {
     name: 'Emanet', main: 'Adak', mainIcon: '✦',
-    units: { worker: 'murit', ranged: 'sahit', tank: 'muhafiz', siege: 'golem', special: 'arif' },
-    buildings: { base: 'emanetUssu', extractor: 'mabet', pipe: 'kanal', barracks: 'tekke', tower: 'nobet' },
+    units: { worker: 'murit', ranged: 'sahit', tank: 'muhafiz', siege: 'golem', special: 'arif', support: 'sifaci' },
+    buildings: { base: 'emanetUssu', extractor: 'mabet', pipe: 'kanal', barracks: 'tekke', tower: 'nobet', tech: 'hikmet' },
   },
 };

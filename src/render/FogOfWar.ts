@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DAMPENING, INTERFERENCE, type BuildingKind, type UnitKind } from '../config/balance.ts';
+import { DAMPENING, INTERFERENCE, SUPPORT, type BuildingKind, type UnitKind } from '../config/balance.ts';
 import { MAP_SIZE } from '../sim/MapGen.ts';
 import type { SimWorld, Team } from '../sim/SimWorld.ts';
 import { shared } from './Materials.ts';
@@ -54,11 +54,12 @@ export class FogOfWar {
       if (!sim.entityVisible(team, u)) continue;
       dem(u.x, u.z, u.kind, sim.fieldRadius(u));
       if (u.kind === 'otomat') press(u.x, u.z, DAMPENING.otomatRadius);
+      if (u.kind === 'paratoner') press(u.x, u.z, SUPPORT.groundRadius);
     }
     for (const b of sim.buildings) {
       if (b.team === team) see(b.x, b.z, b.done ? b.def.sight + b.def.size / 2 : 2.5);
       if (b.done && sim.entityVisible(team, b)) dem(b.x, b.z, b.kind, sim.fieldRadius(b));
-      if (b.kind === 'boru' && b.linked && sim.entityVisible(team, b)) press(b.x, b.z, INTERFERENCE.groundRadius);
+      if (b.kind === 'boru' && b.linked && sim.entityVisible(team, b)) press(b.x, b.z, sim.groundRadius(b.team));
     }
   }
 

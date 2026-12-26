@@ -32,8 +32,10 @@ Parametresiz açılış lobiye gider. `side` verilirse maç doğrudan başlar:
 |---|---|
 | Çift tık | Ekrandaki aynı tür birimleri seç |
 | `Tab` / `Shift+Tab` | Karma seçimde komut kartını sıradaki birim türüne geçir |
-| `H` ya da kırmızı ünlem | Son saldırı noktasına git |
-| `F1` | Yardım |
+| `Y` (işçi seçili) | Teknoloji binası: Dökümhane / Hikmet Ocağı |
+| `H` | Kırık hat bildirimi açıksa oraya git ve boştaki işçiye onart; yoksa son saldırı noktasına git |
+| `?` / `F1` | Yardım; oyunu durdurur, kapanınca aynı hızla sürer |
+| Büyü düğmesine sağ tık | Otomatik (OTO) ile elle (ELLE) kullanım arasında geç |
 | `M`, ♪ | Sesi kapat, ses ve sarsıntı ayarları |
 
 ## Mekanikler
@@ -45,6 +47,9 @@ Parametresiz açılış lobiye gider. `side` verilirse maç doğrudan başlar:
 - **Kule ve kuşatma:** İşçi `R` (Tazyik Kulesi / Nöbet Taşı), kışla `E` (Raylı Batarya / Mühür Golemi). Batarya boru ağından uzakta her zaman %28 tekler. Tamir `T`.
 - **Arif (Emanet büyücüsü):** Tekke `R`. Seçiliyken `Q` Ateş Topu (alan hasarı, binalara ×2), `W` Zincir Yıldırım (4 hedef, makineleri anında tekletir); emir yoksa kendisi atar. Bağlı boru alanında beklemeler %20 uzar. Üretim iptali `C`.
 - **Kıvılcım Arabası (Mizan):** Kışla `R`. `Q` Alev Akışı (28 gaz/sn, ≈3,5 sn), `W` Kor Duvarı (35 gaz, 3,5 sn yanan şerit). Gaz biterse %35'e dolana kadar alev yok; bağlı boru yanında dolum +%40. Tekleme alevi 0,6 sn keser.
+- **Teknoloji:** Dökümhane ve Hikmet Ocağı üçer kalıcı yükseltme (`UPGRADES`, `UPGRADE_FX`) ve birer destek birimi verir. Paratoner Zincir Yıldırım'ın ilk çarpmasını emer, çevresini topraklar, çatışma dışında makineleri tamir eder; Şifacı iyileştirir ve sönümlemeyi yarıya indirir (`SUPPORT`).
+- **Bölge toprağı:** Bağlı boru hattı ve Mizan binaları çimeni kurutur, Emanet rezonans alanları yosunlandırır; kaynak kalkınca yavaşça söner (`Blight.ts`, yalnız görsel, en çok saniyede iki güncelleme).
+- **Durum rozetleri:** Can barının yanında. Yeni durum eklemek için `STATUS` satırı, `Status.ts` kuralı ve `VfxRenderer.ts` içindeki `BADGE_ART` çizimi yeterlidir.
 
 Kısıtlar: ışık havuzu sahnede hep 8 ışık tutar (sayı değişirse gölgelendiriciler yeniden derlenir, takılma olur).
 Kare hızı 50'nin altında kalırsa çözünürlük ve gölge kalitesi kademeli düşer.

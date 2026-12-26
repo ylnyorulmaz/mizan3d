@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { STATUS, type StatusKind } from '../config/balance.ts';
 import { LightPool } from './LightPool.ts';
 import { lcg } from './Materials.ts';
 import { ParticlePool, TILE, type ParticleOpts } from './ParticlePool.ts';
@@ -57,10 +58,22 @@ class QuadBatch {
   }
 }
 
-/** Tek kanvas atlası: beyaz bölge + "TEKLEME" etiketi. */
+/** Durum rozetlerinin çizimi (64×64 karo, merkez 32,32). */
+const BADGE_ART: Record<StatusKind, (g: CanvasRenderingContext2D) => void> = {
+  // Çatlak şimşek
+  tekleme: (g) => { g.fillStyle = '#8ffcf0'; g.beginPath(); g.moveTo(37, 11); g.lineTo(19, 35); g.lineTo(30, 35); g.lineTo(25, 53); g.lineTo(45, 28); g.lineTo(34, 28); g.fill(); },
+  // Basınç göstergesi
+  sonumleme: (g) => { g.strokeStyle = '#ffd9a0'; g.lineWidth = 6; g.beginPath(); g.arc(32, 38, 15, Math.PI, 0); g.stroke(); g.strokeStyle = '#ff6a3a'; g.lineWidth = 6; g.beginPath(); g.moveTo(32, 41); g.lineTo(21, 28); g.stroke(); },
+  // Aşağı çift ok
+  yavaslama: (g) => { g.strokeStyle = '#e6dcff'; g.lineWidth = 7; for (const y of [20, 34]) { g.beginPath(); g.moveTo(20, y); g.lineTo(32, y + 11); g.lineTo(44, y); g.stroke(); } },
+  yuksek: (g) => { g.fillStyle = '#ffe08a'; g.beginPath(); g.moveTo(32, 11); g.lineTo(49, 32); g.lineTo(39, 32); g.lineTo(39, 51); g.lineTo(25, 51); g.lineTo(25, 32); g.lineTo(15, 32); g.fill(); },
+};
+const BADGES = Object.keys(BADGE_ART) as StatusKind[], AW = 512, AH = 128;
+
+/** Tek kanvas atlası: üst satır "TEKLEME" etiketi, alt satır rozetler, solda düz beyaz. */
 function atlas(): THREE.Texture {
   const c = document.createElement('canvas');
-  c.width = 256; c.height = 128;
+  c.width = AW; c.height = AH;
   const g = c.getContext('2d')!;
   g.fillStyle = '#fff'; g.fillRect(0, 0, 10, 128);
   g.translate(16, 0);
@@ -73,13 +86,11 @@ function atlas(): THREE.Texture {
   g.fillStyle = '#261430'; g.beginPath(); g.moveTo(38, 15); g.lineTo(26, 35); g.lineTo(34, 35); g.lineTo(30, 50); g.lineTo(43, 29); g.lineTo(35, 29); g.fill();
   g.fillStyle = '#FFD9A0'; g.font = '800 29px system-ui, sans-serif'; g.textBaseline = 'middle';
   g.fillText('TEKLEME', 60, 34, 164);
-  // İkinci satır: sönümleme ikonu (basınç göstergesi) ve yüksek zemin oku
-  g.translate(0, 64);
-  g.fillStyle = 'rgba(48,26,20,.92)'; g.strokeStyle = '#F6A93B'; g.lineWidth = 5;
-  g.beginPath(); g.arc(32, 32, 25, 0, 7); g.fill(); g.stroke();
-  g.strokeStyle = '#ffd9a0'; g.lineWidth = 4; g.beginPath(); g.arc(32, 36, 14, Math.PI, 0); g.stroke();
-  g.strokeStyle = '#ff6a3a'; g.lineWidth = 5; g.beginPath(); g.moveTo(32, 38); g.lineTo(21, 27); g.stroke();
-  g.fillStyle = '#ffe08a'; g.strokeStyle = '#3a2430'; g.lineWidth = 5; g.beginPath(); g.moveTo(96, 8); g.lineTo(120, 36); g.lineTo(106, 36); g.lineTo(106, 56); g.lineTo(86, 56); g.lineTo(86, 36); g.lineTo(72, 36); g.closePath(); g.stroke(); g.fill();
+  BADGES.forEach((k, i) => {
+    g.save(); g.translate(i * 64, 64);
+    g.beginPath(); g.arc(32, 32, 28, 0, 7); g.fillStyle = 'rgba(26,14,36,.94)'; g.fill(); g.lineWidth = 5; g.strokeStyle = STATUS[k].color; g.stroke();
+    BADGE_ART[k](g); g.restore();
+  });
   const t = new THREE.CanvasTexture(c);
   t.premultiplyAlpha = false;
   return t;
@@ -104,7 +115,7 @@ export class VfxRenderer {
     this.heightAt = heightAt;
     const tex = atlas();
     this.lights = new LightPool(lights);
-    this.ground = new QuadBatch(5000, tex, true, 2);
+    this.ground = new QuadBatch(9000, tex, true, 2);
     this.over = new QuadBatch(1500, tex, false, 10);
     this.group.add(this.ground.mesh, this.particles.mesh, this.over.mesh, this.lights.group);
   }
@@ -365,6 +376,35 @@ export class VfxRenderer {
     this.lights.flash(p[3]!, p[4]! + 0.6, p[5]!, 0x5fc8ff, 13, 0.16, 7, 1);
     if (n > 6) this.lights.flash(p[n - 3]!, p[n - 2]! + 0.6, p[n - 1]!, 0x48e0e0, 8, 0.2, 6, 1);
   }
+  // ───────────── Destek birimleri ─────────────
+  /** Paratonerin emdiği yıldırım: bakır kıvılcım, direkten toprağa inen halka. */
+  absorb(x: number, y: number, z: number): void {
+    this.shocks.push({ x, z, t: 0, r: 1.8 }); this.fires.push({ x, z, t: 0, r: 1.3 });
+    this.emit({ x, y: y + 2.6, z, color: 0xff9a4a, size: 1.7, grow: -5, life: 0.24, add: true });
+    this.spray(16, (r) => ({ x, y: y + 2.5 - r() * 1.4, z, vx: (r() - 0.5) * 6, vy: 0.5 + r() * 2.4, vz: (r() - 0.5) * 6, color: r() < 0.65 ? 0xff9a4a : 0xffe2b0, size: 0.22, life: 0.35 + r() * 0.25, add: true, gravity: 9, tile: TILE.spark }));
+    this.lights.flash(x, y + 1.6, z, 0xff9a55, 12, 0.2, 6, 1);
+  }
+  /** Şifacının yumuşak turkuaz huzmesi. */
+  healBeam(id: number, a: { x: number; y: number; z: number }, x: number, y: number, z: number): void {
+    const t = this.time, k = 0.8 + 0.2 * Math.sin(t * 5 + id);
+    let px = a.x, py = a.y, pz = a.z;
+    for (let i = 1; i <= 8; i++) {
+      const q = i / 8, s = Math.sin(q * Math.PI), w = Math.sin(t * 4 - q * 7 + id) * 0.1 * s, bx = a.x + (x - a.x) * q + w, by = a.y + (y - a.y) * q + s * 0.45, bz = a.z + (z - a.z) * q - w;
+      this.beam(px, py, pz, bx, by, bz, 0.3, 0x35d6d0, 0.2 * k); this.beam(px, py, pz, bx, by, bz, 0.09, 0xc9fff2, 0.6 * k);
+      px = bx; py = by; pz = bz;
+    }
+    const f = (t * 1.4 + id * 0.37) % 1;
+    this.glow(a.x + (x - a.x) * f, a.y + (y - a.y) * f + Math.sin(f * Math.PI) * 0.45, a.z + (z - a.z) * f, 0xffe6a8, 0.36, 0.9);
+    this.glow(x, y, z, 0x35d6d0, 1.1, 0.28 * k);
+    if (this.chance(6)) this.emit({ x: x + (Math.random() - 0.5) * 0.7, y: y - 0.4, z: z + (Math.random() - 0.5) * 0.7, vy: 0.9, color: Math.random() < 0.3 ? 0xffe0a0 : 0x7ff5ea, size: 0.24, life: 0.7, add: true, tile: TILE.star });
+  }
+  /** Tamamlanan yükseltme: binadan yükselen ışık sütunu. */
+  upgraded(x: number, y: number, z: number, color: number): void {
+    this.shocks.push({ x, z, t: 0, r: 3 });
+    this.spray(26, (r) => { const a = r() * 6.28, d = 0.6 + r(); return { x: x + Math.cos(a) * d, y: y + r() * 2, z: z + Math.sin(a) * d, vy: 1.8 + r() * 2.4, color: r() < 0.4 ? 0xffe6b0 : color, size: 0.34, life: 0.8 + r() * 0.6, add: true, tile: r() < 0.4 ? TILE.star : TILE.glow }; });
+    this.lights.flash(x, y + 2.4, z, color, 16, 0.6, 9);
+  }
+
   private drawBolts(dt: number): void {
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const b = this.bolts[i]!, k = 1 - b.t / 0.3;
@@ -510,13 +550,16 @@ export class VfxRenderer {
     this.bill(x, y, z, -w / 2 - 0.03, -0.03, w + 0.06, h + 0.06, [0.1, 0.06, 0.14], 0.8);
     this.bill(x, y, z, -w / 2, 0, w * Math.max(0, Math.min(1, frac)), h, rgb(color), 1);
   }
-  misfireTag(x: number, y: number, z: number, t: number, a: number, small: boolean): void {
-    const jx = Math.sin(t * 47) * 0.025, jy = Math.cos(t * 39) * 0.02, w = small ? 0.36 : 1.25, h = small ? 0.32 : 0.33;
-    // Atlas: [16/256, 1]; küçük hâl yalnızca çatlak dişli ikonu.
-    const u0 = 16 / 256, u1 = small ? (16 + 60) / 256 : 252 / 256;
-    this.bill(x, y, z, -w / 2 + jx, jy, w, h, [1, 1, 1], a, [u0, 0.52, u1, 0.98]);
+  /** Atış boşa gidince süzülen etiket. */
+  misfireTag(x: number, y: number, z: number, t: number, a: number): void {
+    this.bill(x, y, z, -0.55 + Math.sin(t * 47) * 0.025, Math.cos(t * 39) * 0.02, 1.1, 0.29, [1, 1, 1], a, [16 / AW, 0.52, 252 / AW, 0.98]);
   }
-  /** Mizan basınç alanında sönümlenen Emanet savaşçısı. */
-  dampTag(x: number, y: number, z: number, a: number): void { this.bill(x, y, z, -0.15, 0, 0.3, 0.3, [1, 1, 1], a, [16 / 256, 0.02, 80 / 256, 0.48]); }
-  highTag(x: number, y: number, z: number): void { this.bill(x, y, z, 0.42, -0.06, 0.2, 0.24, [1, 1, 1], 0.95, [84 / 256, 0.02, 140 / 256, 0.48]); }
+  /** Can barının sağında yan yana durum rozetleri; en çok üçü çizilir. */
+  badges(x: number, y: number, z: number, barW: number, list: readonly StatusKind[]): void {
+    const s = 0.3, n = Math.min(3, list.length);
+    for (let i = 0; i < n; i++) {
+      const u = 16 + BADGES.indexOf(list[i]!) * 64;
+      this.bill(x, y, z, barW / 2 + 0.07 + i * (s + 0.02), 0.045 - s / 2, s, s, [1, 1, 1], 1, [(u + 1) / AW, 0.01, (u + 63) / AW, 0.49]);
+    }
+  }
 }

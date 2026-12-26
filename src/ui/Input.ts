@@ -1,6 +1,8 @@
 import type { Game } from '../Game.ts';
 
 const DRAG = 5, EDGE = 10;
+/** Dokunmatik: kaydırma eşiği (px), basılı tutma süresi (ms), parmak için geniş seçim payı. */
+const SLOP = 12, HOLD = 380, FAT = 1.5;
 
 /** Fare/klavye → oyun komutları. */
 export class Input {
@@ -11,6 +13,11 @@ export class Input {
   private inside = false; private overHud = false;
   private lastClick = { t: 0, id: 0 };
   private lastGroup = { t: 0, g: -1 };
+  /** Son kullanılan işaretçi parmak mı? */
+  touch = matchMedia('(pointer: coarse)').matches;
+  private fingers = new Map<number, { x: number; y: number }>();
+  /** Tek parmak hareketi: bekliyor → kaydırma | kutu | nişan. */
+  private tap: { id: number; x: number; y: number; kind: 'wait' | 'pan' | 'box' | 'aim'; timer: number; t0: number } | null = null;
   mx = innerWidth / 2; my = innerHeight / 2;
 
   constructor(canvas: HTMLCanvasElement, game: Game) {
@@ -20,6 +27,11 @@ export class Input {
     window.addEventListener('pointermove', (e) => this.pointerMove(e));
     window.addEventListener('pointerup', (e) => this.pointerUp(e));
     window.addEventListener('pointercancel', () => { this.down = this.mid = null; game.hud.marquee(null); });
+    window.addEventListener('pointercancel', (e) => { this.fingers.delete(e.pointerId); this.endTap(); });
+    document.body.classList.toggle('touch', this.touch);
+    window.addEventListener('pointerdown', (e) => { this.touch = e.pointerType === 'touch'; document.body.classList.toggle('touch', this.touch); }, true);
+    // iOS: sayfa yakınlaştırma hareketi oyuna karışmasın.
+    document.addEventListener('gesturestart', (e) => e.preventDefault());
     document.addEventListener('pointerleave', () => { this.inside = false; });
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); game.scene.zoomBy(Math.exp(Math.sign(e.deltaY) * Math.min(120, Math.abs(e.deltaY)) * 0.0013)); }, { passive: false });
     window.addEventListener('keydown', (e) => this.keyDown(e));
@@ -31,7 +43,65 @@ export class Input {
 
   get shift(): boolean { return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'); }
 
+  // ───────────── Dokunmatik ─────────────
+  private endTap(): void { if (this.tap) clearTimeout(this.tap.timer); this.tap = null; this.game.hud.marquee(null); }
+  private touchDown(e: PointerEvent): void {
+    const g = this.game, x = e.clientX, y = e.clientY;
+    this.fingers.set(e.pointerId, { x, y });
+    if (this.fingers.size > 1) { this.endTap(); g.placeAbort(); return; }
+    this.mx = x; this.my = y;
+    if (g.mode.t === 'place') g.placeDown(false);
+    const aim = g.mode.t !== 'normal';
+    this.tap = { id: e.pointerId, x, y, t0: e.timeStamp, kind: aim ? 'aim' : 'wait', timer: aim ? 0 : window.setTimeout(() => {
+      // Basılı tutma: sürüklenirse kutu seçimi, kaldırılırsa sağ tık karşılığı.
+      if (this.tap?.kind === 'wait') { this.tap.kind = 'box'; g.hud.marquee({ x: x - 22, y: y - 22, w: 44, h: 44 }); }
+    }, HOLD) };
+  }
+  /** Kare gecikince zamanlayıcı parmaktan önce çalışabilir: basılı tutmaya olay saati karar verir. */
+  private early(e: PointerEvent): void { const t = this.tap; if (t?.kind === 'box' && e.timeStamp - t.t0 < HOLD) { t.kind = 'wait'; this.game.hud.marquee(null); } }
+  private touchMove(e: PointerEvent): void {
+    const g = this.game, p = this.fingers.get(e.pointerId);
+    if (!p) return;
+    const x = e.clientX, y = e.clientY, k = g.scene.unitsPerPixel;
+    if (this.fingers.size === 2) {
+      // İki parmak: ortalama kayma + aralık oranı kadar yakınlaştırma.
+      const o = [...this.fingers.entries()].find(([id]) => id !== e.pointerId)![1], a = Math.hypot(p.x - o.x, p.y - o.y), b = Math.hypot(x - o.x, y - o.y);
+      if (a > 20 && b > 20) g.scene.zoomBy(a / b);
+      g.scene.pan((-(x - p.x) * k) / 2, ((y - p.y) * k) / 2);
+    }
+    const dx = x - p.x, dy = y - p.y, t = this.tap;
+    p.x = x; p.y = y;
+    if (!t || t.id !== e.pointerId) return;
+    this.mx = x; this.my = y;
+    this.early(e);
+    if (t.kind === 'wait' && Math.hypot(x - t.x, y - t.y) > SLOP) { clearTimeout(t.timer); t.kind = 'pan'; g.scene.pan(-(x - t.x) * k, (y - t.y) * k); return; }
+    if (t.kind === 'pan') g.scene.pan(-dx * k, dy * k);
+    if (t.kind === 'box' && Math.hypot(x - t.x, y - t.y) > SLOP) g.hud.marquee({ x: Math.min(x, t.x), y: Math.min(y, t.y), w: Math.abs(x - t.x), h: Math.abs(y - t.y) });
+  }
+  private touchUp(e: PointerEvent): void {
+    if (!this.fingers.delete(e.pointerId)) return;
+    this.early(e);
+    const t = this.tap, g = this.game, x = e.clientX, y = e.clientY;
+    this.endTap();
+    if (!t || t.id !== e.pointerId || t.kind === 'pan') return;
+    this.mx = x; this.my = y;
+    const hit = g.scene.pickEntity(x, y, FAT), p = g.scene.pickGround(x, y);
+    if (g.mode.t === 'place') { g.placeUp(false); return; }
+    if (g.mode.t === 'attack') { g.attackMove(p.x, p.z, hit); return; }
+    if (g.mode.t === 'cast') { g.castAt(p.x, p.z, hit); return; }
+    if (t.kind === 'box') {
+      if (Math.hypot(x - t.x, y - t.y) > SLOP) g.boxSelect(t.x, t.y, x, y, false);
+      else if (hit) g.commandEntity(hit); else g.commandGround(p.x, p.z);
+      return;
+    }
+    const now = e.timeStamp;
+    if (hit && hit.id === this.lastClick.id && now - this.lastClick.t < 400) g.selectSameKind(hit);
+    else g.tapAt(hit, p.x, p.z);
+    this.lastClick = { t: now, id: hit?.id ?? 0 };
+  }
+
   private pointerDown(canvas: HTMLCanvasElement, e: PointerEvent): void {
+    if (e.pointerType === 'touch') { this.touchDown(e); return; }
     this.mx = e.clientX; this.my = e.clientY;
     const g = this.game;
     if (e.button === 1) { e.preventDefault(); this.mid = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); return; }
@@ -48,8 +118,9 @@ export class Input {
   }
 
   private pointerMove(e: PointerEvent): void {
+    if (e.pointerType === 'touch') { this.inside = false; this.touchMove(e); return; }
     this.mx = e.clientX; this.my = e.clientY; this.inside = true;
-    this.overHud = !!(e.target as HTMLElement).closest?.('#card, #mini, #alarm, .chip, .popup, #groups, dialog');
+    this.overHud = !!(e.target as HTMLElement).closest?.('#card, #mini, #alarm, #hat, .chip, .popup, #groups, dialog');
     const g = this.game;
     if (this.mid) {
       const k = g.scene.unitsPerPixel;
@@ -64,6 +135,7 @@ export class Input {
   }
 
   private pointerUp(e: PointerEvent): void {
+    if (e.pointerType === 'touch') { this.touchUp(e); return; }
     if (e.button === 1) { this.mid = null; return; }
     const d = this.down, g = this.game;
     if (e.button !== 0 || !d) return;
@@ -81,9 +153,12 @@ export class Input {
 
   private keyDown(e: KeyboardEvent): void {
     const g = this.game, c = e.code;
+    // Yardım penceresi aynı tuşla kapanır; oyun kaldığı hızla sürer.
+    if (g.menu && (c === 'F1' || e.key === '?')) { e.preventDefault(); g.hud.help(false); return; }
     if (g.menu || g.sim.winner !== null || e.target instanceof HTMLInputElement) return;
     this.keys.add(c);
     if (e.altKey || e.metaKey) return;
+    if (e.key === '?') { e.preventDefault(); g.hud.help(true); return; }
     const digit = /^Digit([1-3])$/.exec(c);
     if (digit) {
       const i = Number(digit[1]) - 1;
@@ -108,7 +183,7 @@ export class Input {
       case 'KeyF': g.selectIdleWorker(); return;
       case 'KeyG': g.selectArmy(); return;
       case 'KeyX': case 'Delete': g.hud.runKey('X'); return;
-      case 'KeyQ': case 'KeyW': case 'KeyE': case 'KeyR': case 'KeyT': case 'KeyA': case 'KeyS': case 'KeyC': if (g.selection.size) g.hud.runKey(c.slice(3)); return;
+      case 'KeyQ': case 'KeyW': case 'KeyE': case 'KeyR': case 'KeyT': case 'KeyY': case 'KeyA': case 'KeyS': case 'KeyC': if (g.selection.size) g.hud.runKey(c.slice(3)); return;
     }
     if (c.startsWith('Arrow')) e.preventDefault();
   }

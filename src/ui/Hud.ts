@@ -1,4 +1,4 @@
-import { AI_LEVELS, ALERT, BUILDINGS, CENTER, CASTING, DAMPENING, FACTIONS, GAS, HIGH_GROUND, MAPS, STORM, UNITS, type BuildingKind, type Cost, type UnitKind } from '../config/balance.ts';
+import { AI_LEVELS, ALERT, BREAK, BUILDINGS, CENTER, CASTING, DAMPENING, FACTIONS, GAS, HIGH_GROUND, INTERFERENCE, MAPS, STORM, SUPPORT, TIP_SECONDS, UNITS, UPGRADES, type BuildingKind, type Cost, type UnitKind } from '../config/balance.ts';
 import type { Building, Unit } from '../sim/SimWorld.ts';
 import type { Game } from '../Game.ts';
 import type { Prefs } from './prefs.ts';
@@ -8,7 +8,29 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getEl
 
 export interface Command {
   key: string; label: string; title: string; desc: string; icon?: string; glyph?: string;
+  /** Karttaki sabit yeri: seçim ya da üretim sırası değişse de düğme kaymaz. */
+  slot: number;
   cost?: Cost; blocked?: string | null; active?: boolean; run: () => void;
+  /** Karşılanamayan kaynaklar. */
+  short?: { main: boolean; dem: boolean };
+  /** Alınmış yükseltme · şu an yapacak işi olmayan düğme. */
+  done?: boolean; idle?: boolean;
+  /** Büyü: kendiliğinden kullanım açık mı, nasıl değişir. */
+  auto?: boolean; toggle?: () => void;
+}
+/** Komut kartı ızgarası: 8 yer, dokunmatikte 9. yer çıkış. */
+export const SLOT: Record<string, number> = { Q: 0, W: 1, E: 2, R: 3, Y: 4, T: 5, A: 6, S: 7, C: 6, X: 7, F: 0, G: 1, Esc: 8 };
+const SLOTS = 9;
+
+export type HintKind = 'tekleme' | 'hat' | 'yuksek' | 'firtina';
+const pct = (v: number): number => Math.round(v * 100);
+function hintText(k: HintKind, mizan: boolean, touch: boolean): string {
+  switch (k) {
+    case 'tekleme': return mizan ? `Tekleme: Dem alanında atışların %${pct(INTERFERENCE.misfireChance)}'i boşa gider, boru hattında savaş.` : 'Tekleme: Dem alanın Mizan makinelerini tutukluyor, düşmanı oraya çek.';
+    case 'hat': return `Hat kesildi, gelir bonusu durdu. ${touch ? 'Bildirime dokun' : 'H'}: kırığa git ve onar.`;
+    case 'yuksek': return `Yüksek arazi: menzilliler alçaktaki hedefe +%${pct(HIGH_GROUND.damage - 1)} hasar ve menzil alır.`;
+    case 'firtina': return mizan ? `Dem Fırtınası: Dem +%${pct(STORM.dem)}, boru ağı dışında tekleme artar.` : `Dem Fırtınası: Dem +%${pct(STORM.dem)}, Arif büyüleri daha sık atılır.`;
+  }
 }
 
 /** Büyü simgeleri: model değil, küçük kanvas çizimi. */
@@ -39,6 +61,33 @@ function spellIcons(): Record<string, string> {
         g.fillStyle = c; g.beginPath(); g.moveTo(x - 17 * k, 90); g.quadraticCurveTo(x - 15 * k, 90 - h * 0.5 * k, x + 3, 90 - h * k); g.quadraticCurveTo(x + 20 * k, 90 - h * 0.4 * k, x + 16 * k, 90); g.fill();
       }
     }),
+    yalitim: draw('#8a4a1c', (g) => {
+      g.strokeStyle = '#f0e2c2'; g.lineWidth = 9; g.beginPath(); g.arc(56, 58, 36, 0, 7); g.stroke();
+      g.fillStyle = '#7fe0ff'; g.beginPath(); g.moveTo(64, 26); g.lineTo(38, 62); g.lineTo(54, 62); g.lineTo(46, 92); g.lineTo(76, 52); g.lineTo(60, 52); g.fill();
+      g.strokeStyle = '#ff6a3a'; g.lineWidth = 9; g.beginPath(); g.moveTo(30, 84); g.lineTo(82, 32); g.stroke();
+    }),
+    basinc: draw('#7a4a1c', (g) => {
+      g.fillStyle = '#f0e2c2'; g.beginPath(); g.arc(56, 58, 38, 0, 7); g.fill(); g.strokeStyle = '#d9a441'; g.lineWidth = 8; g.stroke();
+      g.strokeStyle = '#c8452c'; g.lineWidth = 9; g.beginPath(); g.arc(56, 58, 25, -0.9, 0.5); g.stroke();
+      g.strokeStyle = '#2b1b3a'; g.lineWidth = 7; g.beginPath(); g.moveTo(56, 60); g.lineTo(76, 42); g.stroke(); g.fillStyle = '#2b1b3a'; g.beginPath(); g.arc(56, 60, 7, 0, 7); g.fill();
+    }),
+    zirh: draw('#5a4a50', (g) => {
+      g.fillStyle = '#b9813a'; g.strokeStyle = '#f0c878'; g.lineWidth = 6; g.beginPath(); g.moveTo(24, 24); g.lineTo(88, 24); g.lineTo(88, 62); g.lineTo(56, 94); g.lineTo(24, 62); g.closePath(); g.fill(); g.stroke();
+      g.fillStyle = '#c8452c'; g.fillRect(49, 28, 14, 54); g.fillStyle = '#fff0cc'; for (const [x, y] of [[35, 36], [77, 36], [35, 58], [77, 58]] as const) { g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); }
+    }),
+    rezonans: draw('#1f7a80', (g) => {
+      for (const [r, a] of [[42, 0.45], [29, 0.75], [16, 1]] as const) { g.globalAlpha = a; g.strokeStyle = '#8ffcf0'; g.lineWidth = 7; g.beginPath(); g.arc(56, 56, r, 0, 7); g.stroke(); }
+      g.globalAlpha = 1; g.fillStyle = '#ffe6a8'; g.beginPath(); g.moveTo(56, 40); g.lineTo(66, 56); g.lineTo(56, 74); g.lineTo(46, 56); g.fill();
+    }),
+    muhur: draw('#4a42b4', (g) => {
+      g.strokeStyle = '#ffd98a'; g.lineWidth = 6; g.beginPath(); g.arc(56, 56, 40, 0, 7); g.stroke();
+      for (const [c, s] of [['#ff8a35', 0], ['#5fe6dc', Math.PI / 4]] as const) { g.strokeStyle = c; g.lineWidth = 7; g.beginPath(); for (let i = 0; i < 5; i++) { const a = s - Math.PI / 2 + (i * Math.PI) / 2; g[i ? 'lineTo' : 'moveTo'](56 + Math.cos(a) * 32, 56 + Math.sin(a) * 32); } g.stroke(); }
+      g.fillStyle = '#fff3cc'; g.beginPath(); g.arc(56, 56, 8, 0, 7); g.fill();
+    }),
+    kalkan: draw('#2a5a78', (g) => {
+      g.fillStyle = '#35407f'; g.strokeStyle = '#ffd27a'; g.lineWidth = 7; g.beginPath(); g.moveTo(56, 14); g.lineTo(90, 28); g.quadraticCurveTo(90, 76, 56, 98); g.quadraticCurveTo(22, 76, 22, 28); g.closePath(); g.fill(); g.stroke();
+      g.fillStyle = '#5ff5ea'; g.beginPath(); g.moveTo(56, 32); g.lineTo(73, 55); g.lineTo(56, 80); g.lineTo(39, 55); g.fill(); g.fillStyle = '#d8fff8'; g.beginPath(); g.moveTo(56, 32); g.lineTo(56, 80); g.lineTo(39, 55); g.fill();
+    }),
     chain: draw('#1f6fa0', (g) => {
       for (const [c, w] of [['#2f9cff', 15], ['#8fe8ff', 8], ['#ffffff', 3.5]] as const) {
         g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.moveTo(24, 14); g.lineTo(52, 40); g.lineTo(38, 52); g.lineTo(72, 74); g.lineTo(58, 84); g.lineTo(90, 100); g.moveTo(52, 40); g.lineTo(86, 30); g.stroke();
@@ -53,15 +102,22 @@ export class Hud {
   private icons: Record<string, string>;
   private cache = new Map<HTMLElement, string>();
   private toastT = 0;
-  private cmds: Command[] = [];
-  private cmdSig = '';
+  /** Yere göre komutlar; düğme öğeleri bir kez kurulur, yalnızca değişen yer yenilenir. */
+  private cmds: (Command | undefined)[] = [];
+  private cmdSig: string[] = [];
+  private tipI = -1;
+  private seen = new Set<HintKind>(); private queue: HintKind[] = []; private hintT = 0;
   private goalsDone = 0;
 
   constructor(game: Game, icons: Record<string, string>) {
     this.game = game; this.icons = { ...icons, ...spellIcons() };
     const f = FACTIONS[game.faction];
     $('mainIcon').textContent = f.mainIcon;
-    $('main').parentElement!.title = f.main;
+    const tip = (id: string, t: string): void => { const e = $(id).closest<HTMLElement>('.r')!; e.dataset.tip = t; e.setAttribute('aria-label', t); };
+    tip('main', `${f.main}: bina, birim ve yükseltme bedeli. Üs, hatta bağlı ${BUILDINGS[f.buildings.extractor].name} ve Aralık Düğümü üretir.`);
+    tip('dem', `Dem: ileri birim ve yükseltme bedeli. Göze üstündeki ${BUILDINGS[f.buildings.extractor].name} üretir, hatta bağlıyken daha çok.`);
+    tip('pop', `Nüfus: kullanılan / sınır. ${BUILDINGS[f.buildings.barracks].name} sınırı 10 artırır.`);
+    tip('mis', game.faction === 'mizan' ? 'Tekleme: Dem alanında boşa giden atışların toplamı. Yandaki sayı şu an etkilenen birimler.' : 'Tekleme: Mizan makinelerinin boşa giden atışları. Yandaki sayı şu an Dem alanındaki makineler.');
     $('bPause').onclick = () => game.togglePause();
     $('bMute').onclick = () => this.settings(!!$('settings').hidden);
     $<HTMLInputElement>('sVol').oninput = (e) => game.applyPrefs({ volume: Number((e.target as HTMLInputElement).value), muted: false });
@@ -73,7 +129,7 @@ export class Hud {
     $('bHelp').onclick = () => this.help(true);
     $('bClose').onclick = () => this.help(false);
     $<HTMLDialogElement>('help').onclose = () => { game.menu = false; };
-    document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => { b.onclick = () => { game.speed = Number(b.dataset.speed); game.paused = false; }; });
+    document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => { b.onclick = () => game.setSpeed(Number(b.dataset.speed)); });
     document.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((b) => { b.onclick = () => {
       const s = game.setup;
       if (b.dataset.go === 'lobby') gotoLobby(); else startMatch(b.dataset.go === 'swap' ? { ...s, side: s.side === 'mizan' ? 'emanet' : 'mizan' } : s);
@@ -82,11 +138,14 @@ export class Hud {
     $('over').addEventListener('cancel', (e) => e.preventDefault());
     // Düğmeler odağı çalıp SPACE'i tetiklemesin.
     document.addEventListener('pointerup', (e) => { if ((e.target as HTMLElement).closest?.('button, input') && !document.querySelector('dialog[open]')) (document.activeElement as HTMLElement | null)?.blur(); });
-    const box = $('cmds');
-    box.onclick = (e) => { const b = (e.target as HTMLElement).closest('button'); if (b) this.cmds[Number(b.dataset.i)]?.run(); };
-    box.onpointerover = (e) => { const b = (e.target as HTMLElement).closest('button'); if (b) this.tip(b, this.cmds[Number(b.dataset.i)]); };
-    box.onpointerleave = () => { $('tip').style.display = 'none'; };
-    $('info').onclick = (e) => { const b = (e.target as HTMLElement).closest('button'); if (b?.dataset.kind) game.filterSelection(b.dataset.kind); };
+    $('hat').onclick = () => game.fixBreak();
+    const box = $('cmds'), at = (e: Event): Command | undefined => { const b = (e.target as HTMLElement).closest('button'); return b ? this.cmds[Number(b.dataset.i)] : undefined; };
+    box.innerHTML = Array.from({ length: SLOTS }, (_, i) => `<button data-i="${i}" class="bos"></button>`).join('');
+    box.onclick = (e) => { const c = at(e); if ((e.target as HTMLElement).closest('.oto')) c?.toggle?.(); else c?.run(); };
+    box.oncontextmenu = (e) => { e.preventDefault(); at(e)?.toggle?.(); };
+    box.onpointerover = (e) => { if (e.pointerType === 'touch') return; const b = (e.target as HTMLElement).closest('button'); if (b) { this.tipI = Number(b.dataset.i); this.tip(); } };
+    box.onpointerleave = () => { this.tipI = -1; this.tip(); };
+    $('info').onclick = (e) => { const b = (e.target as HTMLElement).closest('button'); if (b?.dataset.kind) { if (game.input.touch) game.setSubgroup(b.dataset.kind); else game.filterSelection(b.dataset.kind); } };
     $('groups').onclick = (e) => { const b = (e.target as HTMLElement).closest('button'); if (b) game.recallGroup(Number(b.dataset.g)); };
   }
 
@@ -107,6 +166,24 @@ export class Hud {
   }
   private alarmT = 0;
   alarm(on: boolean): void { this.alarmT = on ? ALERT.iconSeconds : 0; $('alarm').hidden = !on; }
+  private breakT = 0;
+  get breakOpen(): boolean { return this.breakT > 0; }
+  /** Kırık hat bildirimi: tıkla ya da H. */
+  broken(on: boolean): void {
+    this.breakT = on ? BREAK.notice : 0; $('hat').hidden = !on;
+    if (on) $('hatT').textContent = `${BUILDINGS[FACTIONS[this.game.faction].buildings.pipe].name} koptu`;
+  }
+  /** Tek satırlık ipucu; her tür maç başına bir kez, sırayla. */
+  hint(k: HintKind): void { if (!this.seen.has(k)) { this.seen.add(k); this.queue.push(k); } }
+  private hints(dt: number): void {
+    const e = $('ipucu');
+    if (this.game.paused || this.game.menu) return;
+    if (this.hintT > 0 && (this.hintT -= dt) > 0) return;
+    const k = this.queue.shift();
+    e.classList.toggle('show', !!k);
+    if (k) { e.textContent = hintText(k, this.game.faction === 'mizan', this.game.input.touch); this.hintT = TIP_SECONDS; }
+  }
+  /** Oyun `menu` boyunca durur; duraklatma ve hız ayarı değişmediğinden kapanınca kaldığı gibi sürer. */
   help(open: boolean): void {
     const d = $<HTMLDialogElement>('help');
     this.game.menu = open;
@@ -126,7 +203,7 @@ export class Hud {
   over(win: boolean): void {
     const g = this.game, s = g.sim;
     const st = s.stats, me = g.team, foe = me === 0 ? 1 : 0, f = FACTIONS[g.faction], n = (v: number): string => Math.round(v).toLocaleString('tr-TR');
-    this.settings(false); this.alarm(false);
+    this.settings(false); this.alarm(false); this.broken(false); $('ipucu').classList.remove('show');
     $('over').className = win ? 'win' : 'loss';
     $('overT').textContent = win ? 'Zafer' : 'Yenilgi';
     $('overS').textContent = `${win ? 'Rakip ana üs yıkıldı' : 'Ana üssün yıkıldı'}. ${MAPS[g.setup.map].name} · ${AI_LEVELS[g.setup.ai].name} · seed ${g.setup.seed}`;
@@ -135,6 +212,7 @@ export class Hud {
       ['Toplanan Dem', n(st.gathered[me].dem), n(st.gathered[foe].dem)],
       ['Üretilen birim', n(st.trained[me]), n(st.trained[foe])],
       ['Kaybedilen birim', n(st.lost[me]), n(st.lost[foe])],
+      ['Alınan yükseltme', n(s.upgrades[me].size), n(s.upgrades[foe].size)],
       ['Kırdığı boru / kanal', n(st.pipesBroken[me]), n(st.pipesBroken[foe])],
     ];
     $('overBig').innerHTML = `<div><dt>Maç süresi</dt><dd>${clock(s.time)}</dd></div><div><dt>Tekleme</dt><dd>${n(st.misfires)}</dd></div>`;
@@ -142,9 +220,13 @@ export class Hud {
     $<HTMLDialogElement>('over').showModal();
   }
 
-  private tip(b: HTMLElement, c: Command | undefined): void {
-    const t = $('tip');
-    if (!c) return;
+  /** İmleç altındaki düğmenin açıklaması; kaynak değiştikçe kendini yeniler. */
+  private tip(): void {
+    const t = $('tip'), c = this.cmds[this.tipI];
+    if (!c) { t.style.display = 'none'; return; }
+    const sig = `${c.title}|${c.desc}|${c.blocked}`;
+    if (t.style.display === 'block' && t.dataset.sig === sig) return;
+    t.dataset.sig = sig;
     const f = FACTIONS[this.game.faction];
     t.replaceChildren();
     const h = document.createElement('b');
@@ -153,7 +235,7 @@ export class Hud {
     if (c.cost) t.append(document.createElement('br'), `${f.mainIcon} ${c.cost.main}   ◆ ${c.cost.dem}`);
     if (c.blocked) { const w = document.createElement('div'); w.style.color = '#ff9a80'; w.textContent = c.blocked; t.append(w); }
     t.style.display = 'block';
-    const r = b.getBoundingClientRect();
+    const r = $('cmds').children[this.tipI]!.getBoundingClientRect();
     t.style.left = Math.min(r.left, innerWidth - 340) + 'px';
   }
 
@@ -175,6 +257,8 @@ export class Hud {
     // Süresi dolunca ya da oyuncu kamerayı oraya getirince uyarı kalkar.
     if (this.alarmT > 0 && ((!game.paused && (this.alarmT -= dt) <= 0) || (game.lastAttack && game.inView(game.lastAttack.x, game.lastAttack.z)))) this.alarm(false);
     if (this.toastT > 0 && (this.toastT -= dt) <= 0) $('toast').className = '';
+    if (this.breakT > 0 && ((!game.paused && !game.menu && (this.breakT -= dt) <= 0) || !game.liveBreaks().length)) this.broken(false);
+    this.hints(dt);
     this.info();
     this.commands();
     this.goals();
@@ -196,31 +280,36 @@ export class Hud {
     const { game } = this, el = $('info'), sel = game.selected();
     if (!sel.length) {
       const idle = game.sim.units.filter((u) => u.team === game.team && u.def.role === 'worker' && u.order.t === 'idle').length;
-      this.html(el, `<div class="txt"><h3>${FACTIONS[game.faction].name}</h3><p>Seçim yok. Birimleri kutuyla seç, sağ tıkla yolla.</p><p class="${idle ? 'warn' : ''}">${idle ? `${idle} işçi boşta — F ile seç` : 'Tüm işçiler çalışıyor'}</p></div>`);
+      this.html(el, `<div class="txt"><h3>${FACTIONS[game.faction].name}</h3><p>${game.input.touch ? 'Birime dokunup seç, gideceği yere dokun. Basılı tutup sürükle: kutu.' : 'Seçim yok. Birimleri kutuyla seç, sağ tıkla yolla.'}</p><p class="${idle ? 'warn' : ''}">${idle ? `${idle} işçi boşta${game.input.touch ? '' : ' — F ile seç'}` : 'Tüm işçiler çalışıyor'}</p></div>`);
       return;
     }
     if (sel.length === 1) {
       const e = sel[0]!, hp = Math.max(0, Math.ceil(e.hp));
       const own = e.team === game.team;
-      this.html(el, `<img src="${this.icons[e.kind]}" alt=""><div class="txt"><h3>${e.def.name}</h3><div class="hp"><i style="width:${Math.round((e.hp / e.def.hp) * 100)}%"></i></div><div class="stat">${hp}/${e.def.hp} can${e.type === 'unit' ? ` · ${e.def.damage} hasar · ${e.def.armor} zırh` : ''}</div>${e.type === 'unit' ? this.unitLine(e) : this.buildingLine(e, own)}</div>`);
+      this.html(el, `<img src="${this.icons[e.kind]}" alt=""><div class="txt"><h3>${e.def.name}</h3><div class="hp"><i style="width:${Math.round((e.hp / e.def.hp) * 100)}%"></i></div><div class="stat">${hp}/${e.def.hp} can${e.type === 'unit' ? ` · ${e.def.damage} hasar · ${e.def.armor} zırh${e.def.armor > UNITS[e.kind].armor ? ' ▲' : ''}` : ''}</div>${e.type === 'unit' ? this.unitLine(e) : this.buildingLine(e, own)}</div>`);
       return;
     }
     const by = new Map<string, number>(), active = game.activeKind();
     for (const k of game.subgroups()) by.set(k, 0);
     for (const e of sel) by.set(e.kind, (by.get(e.kind) ?? 0) + 1);
     const jam = sel.filter((e) => e.def.mechanical && e.inter.active).length;
-    this.html(el, `<div class="txt"><div class="many">${[...by].map(([k, n]) => `<button data-kind="${k}" class="${by.size > 1 && k === active ? 'act' : ''}" title="${nameOf(k)}"><img src="${this.icons[k]}" alt=""><b>${n}</b></button>`).join('')}</div><p class="${jam ? 'warn' : ''}">${jam ? `ϟ ${jam} birim teklemede` : by.size > 1 ? `${sel.length} birim · Tab: ${nameOf(active!)}` : `${sel.length} birim seçili`}</p></div>`);
+    this.html(el, `<div class="txt"><div class="many">${[...by].map(([k, n]) => `<button data-kind="${k}" class="${by.size > 1 && k === active ? 'act' : ''}" title="${nameOf(k)}"><img src="${this.icons[k]}" alt=""><b>${n}</b></button>`).join('')}</div><p class="${jam ? 'warn' : ''}">${jam ? `ϟ ${jam} birim teklemede` : by.size > 1 ? `${sel.length} birim · ${game.input.touch ? '' : 'Tab: '}${nameOf(active!)}` : `${sel.length} birim seçili`}</p></div>`);
   }
   private unitLine(u: Unit): string {
     if (u.def.gas) {
       const pipe = this.game.sim.field.groundedAt(u.x, u.z), jam = u.inter.active ? ` · ϟ tekleme %${Math.round(u.inter.misfireChance * 100)}` : '';
-      return `<p class="${u.cooling || jam ? 'warn' : pipe ? 'ok' : ''}">Gaz %${Math.floor(u.gas)}${u.cooling ? ` · soğuyor (%${GAS.restart})` : ''}${pipe ? ` · boru: dolum +%${Math.round((GAS.pipeBonus - 1) * 100)}` : ''}${jam}</p>${jam || u.cooling ? '' : `<p>${u.def.desc}</p>`}`;
+      return `<p class="${u.cooling || jam ? 'warn' : pipe ? 'ok' : ''}">Gaz %${Math.floor(u.gas)}${u.cooling ? ` · soğuyor (%${GAS.restart})` : ''}${pipe ? ` · topraklama: dolum +%${Math.round((GAS.pipeBonus - 1) * 100)}` : ''}${jam}</p>${jam || u.cooling ? '' : `<p>${u.def.desc}</p>`}`;
+    }
+    const heal = SUPPORT.aid[u.kind];
+    if (heal && u.team === this.game.team) {
+      const n = u.aid.length, wait = Math.ceil(u.rodAt - this.game.sim.time), work = u.kind === 'paratoner' ? 'tamir ediliyor' : 'iyileştiriliyor';
+      return `${u.kind === 'paratoner' ? `<p class="${wait > 0 ? 'warn' : 'ok'}">${wait > 0 ? `Direk doluyor: ${wait} sn` : 'Yıldırım emmeye hazır'}</p>` : ''}<p class="${n ? 'ok' : ''}">${n ? `${n} birim ${work} (+${heal.hp}/sn)` : u.kind === 'paratoner' ? 'Çatışma dışındaki makineleri tamir eder' : 'Yakında yaralı yok. Sönümlemeyi yarıya indirir.'}</p>`;
     }
     const storm = this.game.sim.storm.level > 0.5;
     if (storm && u.def.mechanical && !u.def.offNetMisfire && !this.game.sim.field.groundedAt(u.x, u.z)) return `<p class="warn">Dem Fırtınası, boru ağı dışında: tekleme %${Math.round(u.inter.misfireChance * 100)}${u.inter.active ? ` · ateş hızı −%${Math.round((1 - u.inter.rate) * 100)}` : ''}</p>`;
     if (u.def.offNetMisfire && !u.inter.grounded) return `<p class="warn">ϟ Boru ağı dışında: tekleme %${Math.round(u.inter.misfireChance * 100)}. Hattı cepheye uzat.</p>`;
-    if (u.kind === 'arif' && this.game.sim.field.groundedAt(u.x, u.z)) return `<p class="warn">Boru alanı: büyü beklemesi +%${Math.round((CASTING.dampedCooldown - 1) * 100)}, saldırı hızı −%${Math.round(DAMPENING.attackSlow * 100)}</p>`;
-    if (u.damped) return `<p class="warn">Sönümleme: saldırı hızı −%${Math.round(DAMPENING.attackSlow * 100)}, Dem alanı −%${Math.round(DAMPENING.fieldShrink * 100)}</p>`;
+    if (u.kind === 'arif' && this.game.sim.field.groundedAt(u.x, u.z)) return `<p class="warn">Boru alanı: büyü beklemesi +%${+((CASTING.dampedCooldown - 1) * 100 * this.game.sim.dampK(u)).toFixed(1)}, saldırı hızı −%${+(DAMPENING.attackSlow * 100 * this.game.sim.dampK(u)).toFixed(1)}</p>`;
+    if (u.damped) return `<p class="warn">Sönümleme: saldırı hızı −%${+(DAMPENING.attackSlow * 100 * this.game.sim.dampK(u)).toFixed(1)}, Dem alanı −%${+(DAMPENING.fieldShrink * 100 * this.game.sim.dampK(u)).toFixed(1)}${u.calm ? ' · Şifacı koruyor' : ''}</p>`;
     if (u.def.mechanical && u.inter.active)
       return `<p class="warn">ϟ Tekleme %${Math.round(u.inter.misfireChance * 100)} · ateş hızı −%${Math.round((1 - u.inter.rate) * 100)}${u.inter.grounded ? ' · boru ağı koruyor' : ''}</p>`;
     if (u.def.mechanical && u.inter.grounded) return '<p class="ok">Basınç alanında: tekleme riski yarıya iner</p>';
@@ -235,19 +324,32 @@ export class Hud {
     if (!own) return s + `<p>${b.def.desc}</p>`;
     if (b.def.weapon) s += `<p class="${b.linked && b.def.weapon.linkedRate > 1 ? 'ok' : ''}">${b.def.weapon.damage} hasar · ${b.def.weapon.range} menzil${b.def.weapon.linkedRate > 1 ? (b.linked ? ' · hatta bağlı, +%25 hız' : ' · hatta bitişik kurulursa +%25 hız') : ''}</p>`;
     else if (b.def.role === 'extractor') s += b.linked ? '<p class="ok">Hatta bağlı: +8 Dem, +5 ' + FACTIONS[b.def.faction].main + ' /sn</p>' : `<p class="warn">Bağlı değil: ${FACTIONS[b.def.faction].name} Üssüne ${BUILDINGS[FACTIONS[b.def.faction].buildings.pipe].name} çek</p>`;
-    else if (b.queue.length) s += `<div class="queue">${b.queue.map((q) => `<img src="${this.icons[q.kind]}" alt="">`).join('')}</div>`;
+    else if (b.def.role === 'tech') {
+      const r = b.research, got = [...this.game.sim.upgrades[b.team]];
+      if (r) s += `<p class="ok">${UPGRADES[r.kind].name}: ${Math.ceil(r.left / b.inter.rate)} sn</p>`;
+      if (b.queue.length) s += `<div class="queue">${b.queue.map((q) => `<img src="${this.icons[q.kind]}" alt="">`).join('')}</div>`;
+      if (!r && !b.queue.length) s += `<p>${got.length === 3 ? 'Bütün yükseltmeler alındı.' : `Yükseltme ${got.length}/3. Q, W, E ile araştır.`}</p>`;
+    } else if (b.queue.length) s += `<div class="queue">${b.queue.map((q) => `<img src="${this.icons[q.kind]}" alt="">`).join('')}</div>`;
     else if (!s) s = `<p>${b.def.desc}</p>`;
     return s;
   }
 
   private commands(): void {
-    this.cmds = this.game.commands();
-    const main = FACTIONS[this.game.faction].mainIcon;
-    const sig = this.cmds.map((c) => `${c.key}${c.label}${c.blocked ?? ''}${c.active ? 1 : 0}`).join('|');
-    if (sig === this.cmdSig) return;
-    this.cmdSig = sig;
-    $('tip').style.display = 'none';
-    $('cmds').innerHTML = this.cmds.map((c, i) => `<button data-i="${i}" class="${c.blocked ? 'no ' : ''}${c.active ? 'act' : ''}" aria-label="${c.title}"><span class="pic">${c.icon ? `<img src="${this.icons[c.icon]}" alt="">` : c.glyph}</span><kbd>${c.key}</kbd><i>${c.cost ? `<u>${main}${c.cost.main}</u>${c.cost.dem ? ` <s>◆${c.cost.dem}</s>` : ''}` : c.label}</i></button>`).join('');
+    const main = FACTIONS[this.game.faction].mainIcon, box = $('cmds');
+    this.cmds = [];
+    for (const c of this.game.commands()) this.cmds[c.slot] = c;
+    for (let i = 0; i < SLOTS; i++) {
+      const c = this.cmds[i], sig = c ? [c.key, c.title, c.label, c.icon, c.cost?.main, !!c.blocked, c.short?.main, c.short?.dem, c.active, c.done, c.idle, c.auto].join('|') : '';
+      if (sig === (this.cmdSig[i] ?? '')) continue;
+      this.cmdSig[i] = sig;
+      const b = box.children[i] as HTMLButtonElement;
+      b.className = c ? [c.blocked && !c.done && 'no', c.active && 'act', c.done && 'done', c.idle && 'pasif'].filter(Boolean).join(' ') : 'bos';
+      if (!c) { b.innerHTML = ''; b.removeAttribute('aria-label'); continue; }
+      b.setAttribute('aria-label', c.title);
+      const low = (on: boolean | undefined): string => (on ? ' class="az"' : '');
+      b.innerHTML = `<span class="pic">${c.icon ? `<img src="${this.icons[c.icon]}" alt="">` : c.glyph}</span><kbd>${c.key}</kbd>${c.auto === undefined ? '' : `<em class="oto${c.auto ? '' : ' el'}">${c.auto ? 'OTO' : 'ELLE'}</em>`}<i>${c.cost ? `<u${low(c.short?.main)}>${main}${c.cost.main}</u>${c.cost.dem ? ` <s${low(c.short?.dem)}>◆${c.cost.dem}</s>` : ''}` : c.label}</i>`;
+    }
+    this.tip();
   }
   runKey(key: string): boolean {
     // Kart 10 Hz yenilenir; kısayol o anki seçime göre çalışmalı.
@@ -265,12 +367,13 @@ export class Hud {
       [`İşçiyle Dem Gözesine ${ext.name} kur (F, Q)`, mine.some((b) => b.def.role === 'extractor')],
       [`${ext.name} → Üs arasına ${pipe.name} çek (W, sürükle)`, mine.some((b) => b.def.role === 'extractor' && b.linked)],
       [`${bar.name} kur (E) ve asker üret`, mine.some((b) => b.def.role === 'barracks' && b.done)],
+      [`${BUILDINGS[f.buildings.tech].name} kur (Y) ve bir yükseltme al`, sim.upgrades[team].size > 0],
       [`Orta meydandaki Aralık Düğümü'nü tut (+${CENTER.main}/+${CENTER.dem})`, sim.center.owner === team],
       ['Karşı üssü yık', sim.winner === team],
     ];
     const now = st.findIndex((s) => !s[1]);
     this.html($('goals'), st.map((s, i) => `<li class="${s[1] ? 'ok' : i === now ? 'now' : ''}">${s[0]}</li>`).join(''));
-    if (st[1]![1] && st[2]![1]) { this.goalsDone += 0.02; if (this.goalsDone >= 5) $('goals').style.display = 'none'; }
+    if (st[1]![1] && st[2]![1] && st[3]![1]) { this.goalsDone += 0.02; if (this.goalsDone >= 5) $('goals').style.display = 'none'; }
   }
 }
 

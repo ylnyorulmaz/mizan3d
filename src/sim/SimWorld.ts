@@ -1,6 +1,6 @@
 import {
-  BUILDINGS, CASTING, CENTER, COMBAT, DAMPENING, ECONOMY as E, FACTIONS, FORMATION, GAS, HIGH_GROUND, INTERFERENCE, RUPTURE, SIM_DT, SPELLS, START_UNITS, STORM, ALERT, UNITS,
-  type BuildingDef, type BuildingKind, type Cost, type Difficulty, type Faction, type MapKind, type SpellKind, type UnitDef, type UnitKind, type UnitRole,
+  BUILDINGS, CASTING, CENTER, COMBAT, DAMPENING, ECONOMY as E, FACTIONS, FORMATION, GAS, HIGH_GROUND, INTERFERENCE, RUPTURE, SIM_DT, SPELLS, START_UNITS, STORM, SUPPORT, ALERT, UNITS, UPGRADES, UPGRADE_FX,
+  type BuildingDef, type BuildingKind, type Cost, type Difficulty, type Faction, type MapKind, type SpellKind, type UnitDef, type UnitKind, type UnitRole, type UpgradeKind,
 } from '../config/balance.ts';
 import { MAP_SIZE, generateMap, type DemNode, type GameMap } from './MapGen.ts';
 import { Pathfinder, rectDist, type Rect } from './Pathfinding.ts';
@@ -13,7 +13,7 @@ export type Team = 0 | 1;
 
 export type Order =
   | { t: 'idle' }
-  | { t: 'move'; x: number; z: number; attack: boolean; pace: number }
+  | { t: 'move'; x: number; z: number; attack: boolean; pace: number; tries?: number; chased?: boolean }
   | { t: 'attack'; id: number }
   | { t: 'build'; id: number }
   | { t: 'repair'; id: number }
@@ -39,6 +39,14 @@ export interface Unit {
   gas: number; cooling: boolean; flameAt: number; aimX: number; aimZ: number; jamClock: number;
   /** Alev isabetinden sönümlenme bitişi. */
   singedUntil: number;
+  /** Kendiliğinden kullanımı kapatılmış büyüler. */
+  manual: Partial<Record<SpellKind, boolean>>;
+  /** Şifacı yakınında: sönümleme yarım işler. */
+  calm: boolean;
+  /** Destek birimi: şu an iyileştirdiği/tamir ettiği birimler. Hedefte: kimin, ne zamana dek ilgilendiği. */
+  aid: number[]; aidBy: number; aidUntil: number;
+  /** Paratoner: yıldırımı yeniden emebileceği an. */
+  rodAt: number;
   moving: boolean; holdUntil: number; stuck: number;
   lastHit: number; lastAttack: number; lastMisfire: number;
 }
@@ -48,6 +56,8 @@ export interface Building {
   cx: number; cz: number; x: number; z: number; rect: Rect;
   hp: number; progress: number; done: boolean;
   queue: { kind: UnitKind; left: number }[];
+  /** Teknoloji binası: süren araştırma. */
+  research: { kind: UpgradeKind; left: number } | null;
   rally: { x: number; z: number } | null;
   linked: boolean;
   nodeId: number;
@@ -99,6 +109,9 @@ export type SimEvent =
   | { t: 'buildTick'; x: number; z: number; team: Team; faction: Faction }
   | { t: 'placed' | 'built'; id: number; x: number; z: number; team: Team; kind: BuildingKind }
   | { t: 'trained'; id: number; x: number; z: number; team: Team }
+  | { t: 'upgraded'; id: number; x: number; z: number; team: Team; kind: UpgradeKind }
+  /** Paratoner zincir yıldırımı emdi. */
+  | { t: 'absorb'; id: number; x: number; z: number; team: Team }
   | { t: 'linked' | 'unlinked'; id: number; x: number; z: number; team: Team }
   | { t: 'alert'; x: number; z: number; team: Team }
   | { t: 'stormWarn' | 'stormStart' | 'stormEnd' }
@@ -132,6 +145,10 @@ export class SimWorld {
   readonly stats: MatchStats = { misfires: 0, kills: [0, 0], gathered: [{ main: 0, dem: 0 }, { main: 0, dem: 0 }], trained: [0, 0], lost: [0, 0], pipesBroken: [0, 0] };
   /** Lobi gösterisi: takım 0 her yeri görür. */
   readonly reveal: boolean;
+  /** Takımların tamamladığı yükseltmeler. */
+  readonly upgrades: [Set<UpgradeKind>, Set<UpgradeKind>] = [new Set(), new Set()];
+  /** Yükseltmeyle değişen birim tanımları (zırh, can). */
+  private defs: [Map<UnitKind, UnitDef>, Map<UnitKind, UnitDef>] = [new Map(), new Map()];
   tickCount = 0;
   time = 0;
   winner: Team | null = null;
@@ -207,6 +224,19 @@ export class SimWorld {
   canAfford(team: Team, c: Cost, n = 1): boolean {
     return this.res[team].main >= c.main * n && this.res[team].dem >= c.dem * n;
   }
+  /** Eksik kaynağı miktarıyla anlatır; yetiyorsa null. */
+  shortage(team: Team, c: Cost, n = 1): string | null {
+    const m = Math.ceil(c.main * n - this.res[team].main - 1e-6), d = Math.ceil(c.dem * n - this.res[team].dem - 1e-6), name = FACTIONS[this.factions[team]].main;
+    if (m <= 0 && d <= 0) return null;
+    return m > 0 && d > 0 ? `Yetersiz ${name} ve Dem (+${m} ${name}, +${d} Dem gerek)` : m > 0 ? `Yetersiz ${name} (+${m} ${name} gerek)` : `Yetersiz Dem (+${d} Dem gerek)`;
+  }
+  has(team: Team, up: UpgradeKind): boolean { return this.upgrades[team].has(up); }
+  unitDef(team: Team, kind: UnitKind): UnitDef { return this.defs[team].get(kind) ?? UNITS[kind]; }
+  groundRadius(team: Team): number { return INTERFERENCE.groundRadius * (this.has(team, 'basinc') ? UPGRADE_FX.groundRadius : 1); }
+  spellCooldown(team: Team, spell: SpellKind): number { return SPELLS[spell].cooldown * ((spell === 'fireball' || spell === 'chain') && this.has(team, 'muhur') ? UPGRADE_FX.spellCooldown : 1); }
+  spellDamage(team: Team, spell: SpellKind): number { return SPELLS[spell].damage * ((spell === 'fireball' || spell === 'chain') && this.has(team, 'muhur') ? UPGRADE_FX.spellDamage : 1); }
+  /** Sanayi sönümlemesinin bu birime işleyen oranı. */
+  dampK(u: Unit): number { return u.calm ? SUPPORT.breath.factor : 1; }
   private pay(team: Team, c: Cost): void { this.res[team].main -= c.main; this.res[team].dem -= c.dem; }
 
   /** Yüksekten alçağa atış avantajı var mı? Yalnızca menzilli birimler. */
@@ -218,7 +248,8 @@ export class SimWorld {
   /** Dem rezonans yarıçapı (sönümleme dahil); alan yaymayanlarda 0. */
   fieldRadius(e: Entity): number {
     const s = INTERFERENCE.sources[e.kind];
-    return s ? s.radius * (e.type === 'unit' && e.damped ? 1 - DAMPENING.fieldShrink : 1) : 0;
+    if (!s) return 0;
+    return s.radius * (e.type === 'unit' ? (e.damped ? 1 - DAMPENING.fieldShrink * this.dampK(e) : 1) : this.has(e.team, 'rezonans') ? UPGRADE_FX.resonance : 1);
   }
 
   /** İşçinin atandığı şantiye var mı? */
@@ -256,15 +287,17 @@ export class SimWorld {
     return null;
   }
 
-  place(team: Team, kind: BuildingKind, cx: number, cz: number, preferred: number[] = []): PlaceResult {
+  place(team: Team, kind: BuildingKind, cx: number, cz: number, preferred: number[] = [], assign = true): PlaceResult {
     const def = BUILDINGS[kind];
     if (def.faction !== this.factions[team] || def.role === 'base') return { ok: false, reason: 'Kurulamaz' };
     const err = this.placeError(team, kind, cx, cz);
     if (err) return { ok: false, reason: err };
-    if (!this.canAfford(team, def.cost)) return { ok: false, reason: 'Kaynak yetersiz' };
+    const short = this.shortage(team, def.cost);
+    if (short) return { ok: false, reason: short };
     this.pay(team, def.cost);
     const b = this.addBuilding(team, kind, cx, cz, false);
     this.events.push({ t: 'placed', id: b.id, x: b.x, z: b.z, team, kind });
+    if (!assign) return { ok: true, id: b.id };
     // En yakın müsait işçi; seçili işçiler önceliklidir.
     let best: Unit | null = null, bd = Infinity;
     for (const u of this.units) {
@@ -274,6 +307,30 @@ export class SimWorld {
     }
     if (best) this.setOrder(best, { t: 'build', id: b.id });
     return { ok: true, id: b.id };
+  }
+
+  /** Kırılan hat parçalarını yeniden kurar: tek boş işçi hepsini sırayla döşer. Hata metni ya da null döner. */
+  rebuildPipes(team: Team, cells: { cx: number; cz: number }[]): string | null {
+    const kind = FACTIONS[this.factions[team]].buildings.pipe, gone = cells.filter((c) => !this.buildingAt(c.cx, c.cz)), at = gone[0] ?? cells[0];
+    if (!at) return 'Kırık hat yok';
+    let w: Unit | null = null, bd = Infinity;
+    for (const u of this.units) {
+      const d = Math.hypot(u.x - at.cx, u.z - at.cz);
+      if (u.team === team && u.def.role === 'worker' && u.order.t === 'idle' && d < bd) { bd = d; w = u; }
+    }
+    if (!w) return 'Boşta işçi yok';
+    if (!gone.length) {
+      const hurt = this.buildings.find((b) => b.team === team && b.def.role === 'pipe' && b.done && b.hp < b.def.hp && Math.hypot(b.x - at.cx, b.z - at.cz) < 6);
+      if (hurt) { this.setOrder(w, { t: 'repair', id: hurt.id }); return null; }
+      const site = this.buildings.find((b) => b.team === team && !b.done && cells.some((c) => c.cx === b.cx && c.cz === b.cz));
+      if (!site) return 'Hat zaten onarıldı';
+      this.setOrder(w, { t: 'build', id: site.id });
+      return null;
+    }
+    let first = 0, err = '';
+    for (const c of gone) { const r = this.place(team, kind, c.cx, c.cz, [], false); if (r.ok) first ||= r.id; else err ||= r.reason; }
+    if (first) this.setOrder(w, { t: 'build', id: first });
+    return err || null;
   }
 
   /** 4-komşulu hat güzergâhı. Başlangıç/bitiş hücreleri dahil; mevcut dost borulardan geçebilir. */
@@ -335,7 +392,7 @@ export class SimWorld {
     let mx = 0, mz = 0;
     for (const u of us) { mx += u.x / us.length; mz += u.z / us.length; }
     const a = Math.atan2(z - mz, x - mx), fx = Math.cos(a), fz = Math.sin(a);
-    const rank = (u: Unit): number => (u.def.role === 'worker' ? 3 : u.def.range < 2 ? 0 : u.def.role === 'siege' || u.kind === 'arif' ? 2 : 1);
+    const rank = (u: Unit): number => (u.def.role === 'worker' ? 3 : u.def.range < 2 ? 0 : u.def.role === 'siege' || u.def.role === 'support' || u.kind === 'arif' ? 2 : 1);
     us.sort((p, q) => rank(p) - rank(q) || (p.x - q.x) * -fz + (p.z - q.z) * fx || p.id - q.id);
     const cols = us.length < 4 ? us.length : Math.max(4, Math.ceil(Math.sqrt(us.length * 1.9)));
     // Saldırı yürüyüşünde herkes ön hattın hızına uyar, arka saflar bir tık geriden gelir.
@@ -402,6 +459,11 @@ export class SimWorld {
     return null;
   }
 
+  /** Büyünün kendiliğinden kullanımını açar/kapatır. Alev Akışı temel saldırıdır, kapatılamaz. */
+  setAuto(team: Team, ids: number[], spell: SpellKind, on: boolean): void {
+    if (spell !== 'flame') for (const u of this.own(team, ids)) if (u.def.spells?.includes(spell)) u.manual[spell] = !on;
+  }
+
   stop(team: Team, ids: number[]): void {
     for (const u of this.own(team, ids)) {
       this.setOrder(u, { t: 'idle' });
@@ -412,25 +474,53 @@ export class SimWorld {
   train(team: Team, buildingId: number, role: UnitRole): string | null {
     const b = this.building(buildingId);
     if (!b || b.team !== team || !b.done) return 'Bina hazır değil';
-    if (b.def.role !== (role === 'worker' ? 'base' : 'barracks')) return 'Burada üretilemez';
+    if (b.def.role !== (role === 'worker' ? 'base' : role === 'support' ? 'tech' : 'barracks')) return 'Burada üretilemez';
     const def = UNITS[FACTIONS[this.factions[team]].units[role]];
     if (b.queue.length >= E.queueMax) return 'Üretim sırası dolu';
     const p = this.pop(team);
     if (p.used + def.pop > p.cap) return 'Nüfus sınırı — yeni ' + BUILDINGS[FACTIONS[this.factions[team]].buildings.barracks].name + ' kur';
-    if (!this.canAfford(team, def.cost)) return 'Kaynak yetersiz';
+    const short = this.shortage(team, def.cost);
+    if (short) return short;
     this.pay(team, def.cost);
     b.queue.push({ kind: def.kind, left: def.time });
     return null;
+  }
+  /** Yükseltme neden başlatılamaz? (kaynak dışında) */
+  researchError(team: Team, buildingId: number, up: UpgradeKind): string | null {
+    const b = this.building(buildingId);
+    if (!b || b.team !== team || !b.done || b.def.role !== 'tech' || UPGRADES[up].faction !== b.def.faction) return 'Burada araştırılamaz';
+    if (this.has(team, up)) return 'Zaten alındı';
+    if (this.buildings.some((q) => q.team === team && q.research?.kind === up)) return 'Araştırılıyor';
+    return b.research ? 'Ocak dolu: süren araştırma bitsin' : null;
+  }
+  research(team: Team, buildingId: number, up: UpgradeKind): string | null {
+    const err = this.researchError(team, buildingId, up) ?? this.shortage(team, UPGRADES[up].cost);
+    if (err) return err;
+    this.pay(team, UPGRADES[up].cost);
+    this.building(buildingId)!.research = { kind: up, left: UPGRADES[up].time };
+    return null;
+  }
+  /** Yükseltmeyi uygular; zırh/can artışı sahadaki birimlere de anında işler. */
+  grant(team: Team, up: UpgradeKind): void {
+    if (this.has(team, up)) return;
+    this.upgrades[team].add(up);
+    const a = UPGRADE_FX.armor[up];
+    if (!a) return;
+    for (const k of a.kinds) { const d = this.unitDef(team, k); this.defs[team].set(k, { ...d, armor: d.armor + a.armor, hp: d.hp + a.hp }); }
+    for (const u of this.units) if (u.team === team && a.kinds.includes(u.kind)) { u.def = this.unitDef(team, u.kind); u.hp += a.hp; }
   }
   cancelTrain(team: Team, buildingId: number): void {
     const b = this.building(buildingId);
     if (!b || b.team !== team) return;
     const q = b.queue.pop();
-    if (q) { this.res[team].main += UNITS[q.kind].cost.main; this.res[team].dem += UNITS[q.kind].cost.dem; }
+    // Üretim sırası boşsa süren araştırma iptal edilir.
+    const back = q ? UNITS[q.kind].cost : b.research ? UPGRADES[b.research.kind].cost : null;
+    if (!q) b.research = null;
+    if (back) { this.res[team].main += back.main; this.res[team].dem += back.dem; }
   }
   setRally(team: Team, buildingId: number, x: number, z: number): void {
     const b = this.building(buildingId);
-    if (b && b.team === team && (b.def.role === 'barracks' || b.def.role === 'base')) b.rally = this.path.nearestFree(x, z);
+    if (b && b.team === team && (b.def.role === 'barracks' || b.def.role === 'base' || b.def.role === 'tech')) b.rally = this.path.nearestFree(x, z);
   }
   /** Şantiyeyi iptal et (kısmi iade) ya da binayı sök. */
   demolish(team: Team, buildingId: number): void {
@@ -438,7 +528,7 @@ export class SimWorld {
     if (!b || b.team !== team || b.def.role === 'base') return;
     const k = b.done ? 0.4 : E.cancelRefund;
     this.res[team].main += b.def.cost.main * k; this.res[team].dem += b.def.cost.dem * k;
-    while (b.queue.length) this.cancelTrain(team, b.id);
+    while (b.queue.length || b.research) this.cancelTrain(team, b.id);
     this.kill(b, true);
   }
 
@@ -446,10 +536,10 @@ export class SimWorld {
   addUnit(team: Team, kind: UnitKind, x: number, z: number): Unit {
     const p = this.path.nearestFree(x, z) ?? { x, z };
     const u: Unit = {
-      type: 'unit', id: this.nextId++, team, kind, def: UNITS[kind],
-      x: p.x, z: p.z, px: p.x, pz: p.z, face: 0, pface: 0, hp: UNITS[kind].hp, order: { t: 'idle' },
+      type: 'unit', id: this.nextId++, team, kind, def: this.unitDef(team, kind),
+      x: p.x, z: p.z, px: p.x, pz: p.z, face: 0, pface: 0, hp: this.unitDef(team, kind).hp, order: { t: 'idle' },
       path: [], pi: 0, repathAt: 0, cd: 0, targetId: 0, ax: p.x, az: p.z, inter: CLEAR, disruptedUntil: -1, damped: false, slowUntil: -1, spells: { fireball: 0, chain: 0, flame: 0, firewall: 0 }, castUntil: -1,
-      gas: GAS.max, cooling: false, flameAt: -9, aimX: p.x, aimZ: p.z, jamClock: 0, singedUntil: -1,
+      gas: GAS.max, cooling: false, flameAt: -9, aimX: p.x, aimZ: p.z, jamClock: 0, singedUntil: -1, manual: {}, calm: false, aid: [], aidBy: 0, aidUntil: -1, rodAt: -1,
       moving: false, holdUntil: 0, stuck: 0, lastHit: -9, lastAttack: -9, lastMisfire: -9,
     };
     this.units.push(u); this.byId.set(u.id, u);
@@ -462,7 +552,7 @@ export class SimWorld {
     const b: Building = {
       type: 'building', id: this.nextId++, team, kind, def, cx, cz, x: cx + n / 2, z: cz + n / 2,
       rect: { x0: cx, z0: cz, x1: cx + n, z1: cz + n },
-      hp: done ? def.hp : def.hp * 0.12, progress: done ? 1 : 0, done, queue: [], rally: null, linked: false,
+      hp: done ? def.hp : def.hp * 0.12, progress: done ? 1 : 0, done, queue: [], research: null, rally: null, linked: false,
       nodeId: def.role === 'extractor' && node ? node.id : -1, inter: CLEAR, disruptedUntil: -1, lastHit: -9, workedAt: -9,
       cd: 0, targetId: 0, face: 0, lastAttack: -9,
     };
@@ -508,7 +598,8 @@ export class SimWorld {
 
   private damage(target: Entity, amount: number, by: Team, disrupt: number, burn = false): void {
     if (!this.byId.has(target.id)) return;
-    const armor = target.type === 'unit' ? target.def.armor : 1;
+    // Alev yükseltme zırhını deler: küçük ve sık vuruşlar +2 zırhta erimesin.
+    const armor = target.type === 'unit' ? (burn ? UNITS[target.kind] : target.def).armor : 1;
     target.hp -= Math.max(1, amount - armor);
     // Sürekli yanma her tikte parlatmasın: göz yoran titreme olur.
     if (!burn || this.time - target.lastHit > 0.9) target.lastHit = this.time;
@@ -575,19 +666,22 @@ export class SimWorld {
   }
 
   private updateField(): void {
-    const src: FieldSource[] = [], pipes: Building[] = [], otomats: Unit[] = [];
+    const src: FieldSource[] = [], grounds: { x: number; z: number; r: number }[] = [], healers: Unit[] = [], otomats: Unit[] = [];
     for (const b of this.buildings) {
       if (!b.done) continue;
       const s = INTERFERENCE.sources[b.kind];
-      if (s) src.push({ x: b.x, z: b.z, ...s });
-      if (b.kind === 'boru' && b.linked) pipes.push(b);
+      if (s) src.push({ x: b.x, z: b.z, strength: s.strength, radius: this.fieldRadius(b) });
+      if (b.kind === 'boru' && b.linked) grounds.push({ x: b.x, z: b.z, r: this.groundRadius(b.team) });
     }
     for (const u of this.units) {
       const s = INTERFERENCE.sources[u.kind];
       if (s) src.push({ x: u.x, z: u.z, strength: s.strength, radius: this.fieldRadius(u) });
       if (u.kind === 'otomat') otomats.push(u);
+      if (u.kind === 'paratoner') grounds.push({ x: u.x, z: u.z, r: SUPPORT.groundRadius });
+      if (u.kind === 'sifaci') healers.push(u);
     }
-    this.field.rebuild(src, pipes, otomats);
+    for (const u of this.units) if (u.def.faction === 'emanet') u.calm = healers.some((h) => h.team === u.team && Math.hypot(h.x - u.x, h.z - u.z) <= SUPPORT.breath.radius);
+    this.field.rebuild(src, grounds, otomats);
   }
 
   private updateInterference(): void {
@@ -595,6 +689,7 @@ export class SimWorld {
       if (u.def.mechanical) {
         u.inter = this.field.evaluate(u.x, u.z, u.disruptedUntil > this.time, false, u.def.offNetMisfire);
         if (this.storm.level > 0 && !this.field.groundedAt(u.x, u.z)) u.inter.misfireChance += STORM.misfire * this.storm.level;
+        if (u.inter.misfireChance > 0 && this.has(u.team, 'yalitim')) u.inter.misfireChance *= UPGRADE_FX.misfire;
       }
       else if (u.def.faction === 'emanet' && u.def.role !== 'worker') u.damped = u.singedUntil > this.time || this.field.pressureAt(u.x, u.z);
     }
@@ -686,7 +781,7 @@ export class SimWorld {
 
   private tickTower(b: Building): void {
     const w = b.def.weapon!;
-    b.cd -= SIM_DT * b.inter.rate * (b.linked ? w.linkedRate : 1);
+    b.cd -= SIM_DT * b.inter.rate * (b.linked ? w.linkedRate : 1) * (b.kind === 'tazyik' && this.has(b.team, 'basinc') ? UPGRADE_FX.towerRate : 1);
     const reach = w.range + b.def.size / 2, ok = (u: Unit): boolean => u.team !== b.team && Math.hypot(u.x - b.x, u.z - b.z) - u.def.radius <= reach && this.isVisible(b.team, u.x, u.z);
     let t = this.unit(b.targetId);
     if (!t || !ok(t)) {
@@ -703,7 +798,8 @@ export class SimWorld {
     }
     b.face = Math.atan2(t.x - b.x, t.z - b.z);
     if (b.cd > 0) return;
-    b.cd = w.cooldown;
+    // Tikten artan süre devreder: hız bonusları yuvarlamada kaybolmasın.
+    b.cd = w.cooldown + Math.max(b.cd, -SIM_DT);
     if (b.inter.misfireChance > 0 && this.rng.next() < b.inter.misfireChance) {
       this.stats.misfires++;
       this.events.push({ t: 'misfire', id: b.id, x: b.x, z: b.z, face: b.face, team: b.team });
@@ -721,6 +817,11 @@ export class SimWorld {
 
   private tickBuilding(b: Building): void {
     if (b.def.weapon && b.done) { this.tickTower(b); return; }
+    if (b.research && b.done && (b.research.left -= SIM_DT * b.inter.rate) <= 0) {
+      const { kind } = b.research;
+      b.research = null; this.grant(b.team, kind);
+      this.events.push({ t: 'upgraded', id: b.id, x: b.x, z: b.z, team: b.team, kind });
+    }
     const q = b.queue[0];
     if (!q || !b.done) return;
     q.left -= SIM_DT * b.inter.rate;
@@ -759,7 +860,8 @@ export class SimWorld {
   private tickUnit(u: Unit): void {
     u.px = u.x; u.pz = u.z; u.pface = u.face;
     u.moving = false;
-    if (u.cd > 0) u.cd -= SIM_DT * u.inter.rate * (u.damped ? 1 - DAMPENING.attackSlow : 1);
+    if (u.cd > 0) u.cd -= SIM_DT * u.inter.rate * (u.damped ? 1 - DAMPENING.attackSlow * this.dampK(u) : 1);
+    if (u.def.role === 'support') this.tickAid(u);
     if (u.def.gas) this.tickGas(u);
     if (u.def.spells && this.tickCaster(u)) return;
     const o = u.order;
@@ -768,10 +870,17 @@ export class SimWorld {
       case 'move': {
         if (o.attack) {
           const t = this.acquire(u, this.sightOf(u));
-          if (t) { this.engage(u, t); break; }
+          if (t) { this.engage(u, t); o.chased = true; break; }
+          // Kovalama bitti: eldeki rota düşmana aitti; asıl hedefe yeniden yol bul.
+          if (o.chased) { o.chased = false; u.path = []; u.pi = 0; u.repathAt = 0; }
         }
         if (u.repathAt === 0) this.route(u, { x0: o.x, z0: o.z, x1: o.x, z1: o.z }, 0);
-        if (this.walk(u, o.pace) || (u.stuck > 0.6 && Math.hypot(u.x - o.x, u.z - o.z) < 1.6) || u.stuck > 3) this.toIdle(u);
+        const left = Math.hypot(u.x - o.x, u.z - o.z);
+        if (this.walk(u, o.pace) || (u.stuck > 0.6 && left < 1.6)) { this.toIdle(u); break; }
+        if (u.stuck <= 3) break;
+        // Bina köşesinde ya da kalabalıkta sıkışan birim emri bırakmaz: yolu yeniden bulup sürdürür.
+        if (left < FORMATION.giveUp || (o.tries = (o.tries ?? 0) + 1) > FORMATION.maxTries) this.toIdle(u);
+        else { u.stuck = 0; u.repathAt = 0; }
         break;
       }
       case 'attack': {
@@ -785,18 +894,41 @@ export class SimWorld {
     }
   }
 
+  /** Şifacı/Paratoner: en yaralı uygun komşulara sürekli can verir. */
+  private tickAid(u: Unit): void {
+    const a = SUPPORT.aid[u.kind];
+    if (!a) return;
+    const ok = (e: Unit): boolean => e !== u && e.team === u.team && e.hp < e.def.hp && (u.kind === 'paratoner' ? e.def.mechanical : true)
+      && this.time - e.lastHit >= a.calm && this.time - u.lastHit >= a.calm && Math.hypot(e.x - u.x, e.z - u.z) <= a.radius && (e.aidBy === u.id || e.aidUntil < this.time);
+    if ((this.tickCount + u.id) % 6 === 0) u.aid = this.units.filter(ok).sort((p, q) => p.hp / p.def.hp - q.hp / q.def.hp || p.id - q.id).slice(0, a.targets).map((e) => e.id);
+    if (!u.aid.length) return;
+    u.aid = u.aid.filter((id) => { const e = this.unit(id); return !!e && ok(e); });
+    for (const id of u.aid) { const e = this.unit(id)!; e.aidBy = u.id; e.aidUntil = this.time + 0.3; e.hp = Math.min(e.def.hp, e.hp + a.hp * SIM_DT); }
+  }
+
+  /** İlk çarpmayı üstüne çekecek hazır Paratoner (hedefe en yakını). */
+  rodFor(caster: Team, t: Unit): Unit | null {
+    let best: Unit | null = null, bd = SUPPORT.rod.radius;
+    for (const u of this.units) {
+      if (u.kind !== 'paratoner' || u.team === caster || u.rodAt > this.time) continue;
+      const d = Math.hypot(u.x - t.x, u.z - t.z);
+      if (d <= bd) { bd = d; best = u; }
+    }
+    return best;
+  }
+
   // ───────────── Büyü ─────────────
   spellRange(u: Unit, spell: SpellKind, t: { x: number; z: number }): number { return SPELLS[spell].range * (this.highGround(u, t) ? HIGH_GROUND.range : 1); }
 
   /** Bekleme sürelerini işletir, çatışmada kendiliğinden büyü atar. true: bu tik başka iş yapma. */
   private tickCaster(u: Unit): boolean {
-    const dt = SIM_DT / (u.def.faction === 'emanet' && this.field.groundedAt(u.x, u.z) ? CASTING.dampedCooldown : 1) / (u.kind === 'arif' ? 1 - STORM.spellHaste * this.storm.level : 1);
+    const dt = SIM_DT / (u.def.faction === 'emanet' && this.field.groundedAt(u.x, u.z) ? 1 + (CASTING.dampedCooldown - 1) * this.dampK(u) : 1) / (u.kind === 'arif' ? 1 - STORM.spellHaste * this.storm.level : 1);
     for (const k of u.def.spells!) u.spells[k] = Math.max(0, u.spells[k] - dt);
     if (u.castUntil > this.time) return true;
     const o = u.order, fight = o.t === 'idle' || o.t === 'attack' || (o.t === 'move' && o.attack);
     if (!fight || (this.tickCount + u.id) % 4 !== 0) return false;
-    if (u.def.gas) return !this.jammed(u) && !this.spellError(u, 'firewall') && this.autoFirewall(u);
-    return ((u.spells.chain <= 0 && this.autoChain(u)) || (u.spells.fireball <= 0 && this.autoFireball(u)));
+    if (u.def.gas) return !u.manual.firewall && !this.jammed(u) && !this.spellError(u, 'firewall') && this.autoFirewall(u);
+    return ((u.spells.chain <= 0 && !u.manual.chain && this.autoChain(u)) || (u.spells.fireball <= 0 && !u.manual.fireball && this.autoFireball(u)));
   }
 
   private tickCast(u: Unit, o: Extract<Order, { t: 'cast' }>): void {
@@ -829,11 +961,11 @@ export class SimWorld {
   }
 
   private beginCast(u: Unit, spell: 'fireball' | 'chain' | 'firewall', x: number, z: number): number {
-    u.spells[spell] = SPELLS[spell].cooldown;
+    u.spells[spell] = this.spellCooldown(u.team, spell);
     u.castUntil = this.time + CASTING.recover; u.lastAttack = this.time;
     u.path = []; u.pi = 0; u.repathAt = 0;
     u.face = Math.atan2(x - u.x, z - u.z);
-    return SPELLS[spell].damage * (this.highGround(u, { x, z }) ? HIGH_GROUND.damage : 1);
+    return this.spellDamage(u.team, spell) * (this.highGround(u, { x, z }) ? HIGH_GROUND.damage : 1);
   }
 
   private castFireball(u: Unit, x: number, z: number): void {
@@ -861,6 +993,14 @@ export class SimWorld {
 
   private castChain(u: Unit, first: Unit): void {
     let dmg = this.beginCast(u, 'chain', first.x, first.z);
+    const rod = this.rodFor(u.team, first);
+    if (rod) {
+      // Paratoner yıldırımı toprağa akıtır: zincir burada biter.
+      rod.rodAt = this.time + SUPPORT.rod.recharge;
+      this.events.push({ t: 'chain', id: u.id, x: u.x, z: u.z, pts: [rod.x, rod.z], team: u.team }, { t: 'absorb', id: rod.id, x: rod.x, z: rod.z, team: rod.team });
+      this.damage(rod, dmg * SUPPORT.rod.damage, u.team, 0);
+      return;
+    }
     const hit = this.chainTargets(u.team, first);
     this.events.push({ t: 'chain', id: u.id, x: u.x, z: u.z, pts: hit.flatMap((e) => [e.x, e.z]), team: u.team });
     for (const e of hit) {
@@ -972,14 +1112,30 @@ export class SimWorld {
 
   private tickIdle(u: Unit): void {
     if (u.def.role === 'worker') return;
-    const t = this.acquire(u, u.def.range < 2 ? 6 : u.def.range + 1);
+    const t = this.acquire(u, u.def.range < 2 ? 6 : u.def.role === 'support' ? u.def.range : u.def.range + 1);
     const leash = Math.hypot(u.x - u.ax, u.z - u.az);
     if (t && leash < 7) { this.engage(u, t); return; }
+    if (u.def.role === 'support' && !u.aid.length && leash < SUPPORT.seek && this.seekHurt(u)) return;
     if (leash > 1.2) {
       u.targetId = 0;
       if (u.repathAt <= this.time) this.route(u, { x0: u.ax, z0: u.az, x1: u.ax, z1: u.az }, 0);
       if (this.walk(u) || u.stuck > 1) { u.ax = u.x; u.az = u.z; u.path = []; }
     }
+  }
+
+  /** Boştaki destek birimi, menzili dışındaki en yakın yaralıya yaklaşır. */
+  private seekHurt(u: Unit): boolean {
+    const a = SUPPORT.aid[u.kind]!;
+    let best: Unit | null = null, bd = SUPPORT.seek;
+    for (const e of this.units) {
+      if (e === u || e.team !== u.team || e.hp >= e.def.hp || (u.kind === 'paratoner' && !e.def.mechanical) || this.time - e.lastHit < a.calm || e.aidUntil >= this.time) continue;
+      const d = Math.hypot(e.x - u.x, e.z - u.z);
+      if (d < bd) { bd = d; best = e; }
+    }
+    if (!best || bd <= a.radius) return false;
+    if (u.repathAt <= this.time || u.pi >= u.path.length) this.route(u, { x0: best.x, z0: best.z, x1: best.x, z1: best.z }, a.radius - 1);
+    this.walk(u);
+    return true;
   }
 
   /** Görünür en uygun hedef: önce asker, sonra işçi, bina, boru. */
@@ -1045,12 +1201,12 @@ export class SimWorld {
       this.events.push({ t: 'shell', id: u.id, x: u.x, z: u.z, tx: t.x, tz: t.z, team: u.team });
       return;
     }
-    if ((u.def.role === 'ranged' || u.def.role === 'special') && f === 'emanet') {
+    if ((u.def.role === 'ranged' || u.def.role === 'special' || u.def.role === 'support') && f === 'emanet') {
       this.launch(u.team, 'orb', u, this.map.heightAt(u.x, u.z) + 1.3, t, dmg, u.def.disrupt, COMBAT.orbSpeed);
       this.events.push({ t: 'orb', id: u.id, x: u.x, z: u.z, team: u.team });
       return;
     }
-    if (u.def.role === 'ranged') this.events.push({ t: 'shot', id: u.id, x: u.x, z: u.z, tx: t.x, tz: t.z, team: u.team });
+    if (u.def.range > 2) this.events.push({ t: 'shot', id: u.id, x: u.x, z: u.z, tx: t.x, tz: t.z, team: u.team });
     else this.events.push({ t: 'melee', id: u.id, x: u.x, z: u.z, tx: t.x, tz: t.z, faction: f });
     this.events.push({ t: 'hit', x: t.x, z: t.z, targetId: t.id });
     if (u.def.splash) {
@@ -1151,6 +1307,8 @@ export class SimWorld {
       b.workedAt = this.time;
       if (b.progress >= 1 - 1e-6) {
         b.progress = 1; b.done = true; this.netDirty = true;
+        // Kayan nokta artığı, yeni biten binayı sonsuza dek "hasarlı" gösterirdi.
+        if (b.def.hp - b.hp < 0.01) b.hp = b.def.hp;
         this.events.push({ t: 'built', id: b.id, x: b.x, z: b.z, team: b.team, kind: b.kind });
       }
     }

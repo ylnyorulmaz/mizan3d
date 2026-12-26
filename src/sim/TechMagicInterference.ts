@@ -20,16 +20,17 @@ export const CLEAR: Readonly<InterferenceState> = { active: false, grounded: fal
 /** Dem yoğunluğu ve topraklama ızgaraları. */
 export class InterferenceField {
   readonly dem = new Float32Array(S * S);
-  /** Bağlı boru ağının topraklaması. */
+  /** Bağlı boru ağının ve Paratonerlerin topraklaması. */
   readonly ground = new Uint8Array(S * S);
   /** Basınç alanı: boru ağı + Otomat'lar. */
   readonly pressure = new Uint8Array(S * S);
 
-  rebuild(sources: FieldSource[], pipes: { x: number; z: number }[], otomats: { x: number; z: number }[]): void {
+  /** `grounds`: bağlı borular ve Paratonerler; `otomats` yalnızca basınç yayar. */
+  rebuild(sources: FieldSource[], grounds: { x: number; z: number; r: number }[], otomats: { x: number; z: number }[]): void {
     this.dem.fill(0);
     this.ground.fill(0);
     for (const s of sources) this.stamp(s.x, s.z, s.radius, (k) => { this.dem[k] = this.dem[k]! + s.strength; });
-    for (const p of pipes) this.stamp(p.x, p.z, I.groundRadius, (k) => { this.ground[k] = 1; });
+    for (const p of grounds) this.stamp(p.x, p.z, p.r, (k) => { this.ground[k] = 1; });
     this.pressure.set(this.ground);
     for (const o of otomats) this.stamp(o.x, o.z, DAMPENING.otomatRadius, (k) => { this.pressure[k] = 1; });
   }
@@ -51,7 +52,7 @@ export class InterferenceField {
   /** Mekanik bir varlığın o anki girişim durumu. */
   evaluate(x: number, z: number, disrupted: boolean, connected = false, offNet = 0): InterferenceState {
     const dem = this.demAt(x, z);
-    // Raylı Batarya yalnızca gerçek boru ağıyla dengelenir; ötekilere Otomat alanı da yeter.
+    // Raylı Batarya yalnızca boru ağı ya da Paratonerle dengelenir; ötekilere Otomat alanı da yeter.
     const grounded = connected || (offNet ? this.groundedAt(x, z) : this.pressureAt(x, z));
     const open = offNet && !grounded ? offNet : 0;
     const inField = dem >= I.threshold;

@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 5318 --strictPort",
-    "test": "node tests/sim.test.ts && node tests/skirmish.test.ts && node tests/balance.test.ts"
+    "test": "node tests/sim.test.ts && node tests/tech.test.ts && node tests/readability.test.ts && node tests/skirmish.test.ts && node tests/balance.test.ts"
   },
   "dependencies": {
     "three": "^0.188.0"

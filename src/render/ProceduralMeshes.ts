@@ -208,6 +208,23 @@ export const UNIT_PARTS: Record<UnitKind, () => UnitParts> = {
       .box(0.36, 0.1, 0.12, PAL.crimson, { p: [0, 0, 0.62] }).box(0.36, 0.16, 0.2, PAL.brass, { p: [0, 0, 0.05] }).build(),
     legX: 0.46, legY: 0.25, arm0: [0, 0.98, 0.42], scale: 1, muzzle: [0, 0.98, 1.6], wheels: true, axles: [0.46, -0.46],
   }),
+  paratoner: () => ({
+    body: new Kit()
+      // Deri önlüklü saha mühendisi, kaynakçı gözlüğü
+      .cyl(0.19, 0.31, 0.6, 8, 0x6d4a34, { p: [0, 0.6, 0] }).box(0.3, 0.44, 0.04, PAL.gold, { p: [0, 0.58, 0.25], r: [-0.2, 0, 0] })
+      .cyl(0.25, 0.27, 0.07, 8, 0x33272e, { p: [0, 0.52, 0] }).ball(0.17, 0xe3b48a, { p: [0, 1.0, 0.02] }).dome(0.2, PAL.crimson, { p: [0, 1.04, 0] }, 8)
+      .cyl(0.065, 0.065, 0.06, 8, 0x8fe8ff, { p: [0.075, 1.03, 0.17], r: [Math.PI / 2, 0, 0], glow: 1 }).cyl(0.065, 0.065, 0.06, 8, 0x8fe8ff, { p: [-0.075, 1.03, 0.17], r: [Math.PI / 2, 0, 0], glow: 1 })
+      // Sırt bobini ve yüksek bakır direk
+      .box(0.42, 0.4, 0.2, PAL.iron, { p: [0, 0.72, -0.28] }).cyl(0.11, 0.11, 0.34, 8, 0xd87c48, { p: [0.13, 0.98, -0.3] }).cyl(0.11, 0.11, 0.34, 8, 0xd87c48, { p: [-0.13, 0.98, -0.3] })
+      .cyl(0.035, 0.055, 1.75, 6, 0xe08a4c, { p: [0, 1.7, -0.3] })
+      .cyl(0.17, 0.12, 0.07, 8, PAL.ivory, { p: [0, 1.38, -0.3] }).cyl(0.15, 0.1, 0.07, 8, PAL.ivory, { p: [0, 1.62, -0.3] }).cyl(0.13, 0.08, 0.07, 8, PAL.ivory, { p: [0, 1.86, -0.3] })
+      .torus(0.16, 0.03, 0xe08a4c, { p: [0, 2.3, -0.3], r: [Math.PI / 2, 0, 0] }, 12).ball(0.09, PAL.gold, { p: [0, 2.42, -0.3], glow: 0.5 }).cone(0.05, 0.34, 5, 0xffc08a, { p: [0, 2.64, -0.3] })
+      .cone(0.03, 0.24, 4, 0xe08a4c, { p: [0.17, 2.4, -0.3], r: [0, 0, -0.6] }).cone(0.03, 0.24, 4, 0xe08a4c, { p: [-0.17, 2.4, -0.3], r: [0, 0, 0.6] })
+      .build(),
+    leg: new Kit().box(0.14, 0.36, 0.16, 0x3f4a5a, { p: [0, -0.17, 0] }).box(0.17, 0.11, 0.25, 0x33272e, { p: [0, -0.34, 0.03] }).build(),
+    arm: new Kit().cyl(0.05, 0.055, 0.42, 6, PAL.iron, { p: [0, 0, 0.3], r: [Math.PI / 2, 0, 0] }).box(0.07, 0.15, 0.1, 0x6d4026, { p: [0, -0.07, 0.1] }).cyl(0.075, 0.06, 0.08, 6, PAL.gold, { p: [0, 0, 0.52], r: [Math.PI / 2, 0, 0] }).build(),
+    legX: 0.12, legY: 0.4, arm0: [-0.27, 0.76, 0.08], scale: 1, muzzle: [-0.27, 0.8, 0.65],
+  }),
   murit: () => ({
     body: new Kit()
       .cone(0.36, 0.86, 8, PAL.ivory, { p: [0, 0.55, 0] })
@@ -263,6 +280,22 @@ export const UNIT_PARTS: Record<UnitKind, () => UnitParts> = {
       .box(0.38, 0.05, 0.06, PAL.gold, { p: [0, 1.03, 0.16] })
       .gem(0.13, 0xff8a35, { p: [0.03, 1.24, 0.16], glow: 1.5 }).gem(0.12, PAL.teal, { p: [-0.03, 1.24, 0.16], r: [0, 0.8, 0.5], glow: 1.5 }).build(),
     legX: 0.12, legY: 0.12, arm0: [-0.38, 0.78, 0.08], scale: 1, muzzle: [-0.38, 2.02, 0.26],
+  }),
+  sifaci: () => ({
+    body: new Kit()
+      // Fildişi cübbe, turkuaz pelerin, altın hale
+      .cone(0.38, 1.05, 9, PAL.ivory, { p: [0, 0.6, 0] }).cyl(0.32, 0.38, 0.09, 9, PAL.gold, { p: [0, 0.14, 0] }).cyl(0.25, 0.27, 0.05, 9, PAL.teal, { p: [0, 0.5, 0], glow: 0.7 })
+      .box(0.12, 0.6, 0.03, PAL.teal, { p: [0, 0.56, 0.225], r: [-0.32, 0, 0], glow: 0.8 })
+      .cone(0.33, 0.4, 9, 0x2a9d98, { p: [0, 0.95, -0.03] }).box(0.38, 0.7, 0.04, 0x2a9d98, { p: [0, 0.6, -0.27], r: [0.22, 0, 0] })
+      .ball(0.16, 0xd9a57c, { p: [0, 1.17, 0.03] }).dome(0.2, PAL.ivory, { p: [0, 1.17, -0.02], r: [-0.35, 0, 0] }, 9)
+      .torus(0.25, 0.028, PAL.gold, { p: [0, 1.46, -0.08], r: [Math.PI / 2 - 0.3, 0, 0], glow: 1.1 }, 18)
+      .build(),
+    leg: new Kit().box(0.1, 0.13, 0.16, PAL.gold, { p: [0, -0.06, 0.02] }).build(),
+    // Kıvrık asanın ucunda altın kafesli turkuaz fener
+    arm: new Kit().cyl(0.032, 0.036, 1.5, 6, PAL.gold, { p: [0, 0.12, 0.14] }).torus(0.16, 0.03, PAL.gold, { p: [0.0, 0.88, 0.28], r: [0, Math.PI / 2, 0] }, 12)
+      .cone(0.15, 0.12, 6, PAL.gold, { p: [0, 0.72, 0.42] }).gem(0.13, 0x7ff5ea, { p: [0, 0.55, 0.42], s: [1, 1.25, 1], glow: 1.9 }).cyl(0.13, 0.09, 0.06, 6, PAL.gold, { p: [0, 0.39, 0.42] })
+      .box(0.02, 0.3, 0.02, PAL.gold, { p: [0.12, 0.55, 0.42] }).box(0.02, 0.3, 0.02, PAL.gold, { p: [-0.12, 0.55, 0.42] }).build(),
+    legX: 0.1, legY: 0.14, arm0: [-0.33, 0.7, 0.06], scale: 1, muzzle: [-0.33, 1.25, 0.48],
   }),
   muhafiz: () => ({
     body: new Kit()
@@ -371,6 +404,23 @@ export const BUILDING_PARTS: Partial<Record<BuildingKind, () => BuildingParts>> 
     g.box(0.3, 0.09, 0.08, HOT, { p: [0, 0.5, 0.36], glow: 1.3 }).cyl(0.09, 0.11, 0.42, 6, PAL.iron, { p: [0, 0.66, -0.28] });
     return { body: k.build(), spin: { geo: g.build(), p: [0, 1.74, 0], axis: 'y', speed: 0, aim: true }, vents: [[-0.72, 1.2, 0.5]] };
   },
+  dokumhane: () => {
+    const k = new Kit(), brick = 0x9a5438;
+    k.box(2.85, 0.2, 2.85, 0x5e4c4c, { p: [0, 0.1, 0] });
+    // Tuğla döküm salonu ve testere dişi çatı
+    k.box(1.75, 1.2, 2.3, brick, { p: [-0.5, 0.8, -0.1] }).box(1.85, 0.1, 2.4, PAL.brass, { p: [-0.5, 1.42, -0.1] });
+    for (const z of [-0.82, -0.05, 0.72]) k.add(new THREE.CylinderGeometry(0.5, 0.5, 1.7, 3).rotateZ(Math.PI / 2), PAL.iron, { p: [-0.5, 1.6, z - 0.08], s: [1, 0.72, 0.8] }).box(1.5, 0.3, 0.05, 0xffa13c, { p: [-0.5, 1.68, z + 0.17], r: [-0.5, 0, 0], glow: 1.1 });
+    // Yüksek fırın: ağzı kameraya bakan kor
+    k.cyl(0.52, 0.72, 1.7, 9, 0x6d4a40, { p: [0.86, 1.0, 0.1] }).cyl(0.74, 0.74, 0.1, 9, PAL.brass, { p: [0.86, 0.7, 0.1] }).cyl(0.62, 0.62, 0.1, 9, PAL.brass, { p: [0.86, 1.35, 0.1] }).cyl(0.4, 0.54, 0.34, 9, PAL.crimson, { p: [0.86, 2.0, 0.1] }).cyl(0.34, 0.34, 0.08, 9, 0xff8a2a, { p: [0.86, 2.18, 0.1], glow: 1.6 });
+    k.box(0.5, 0.5, 0.2, PAL.iron, { p: [0.95, 0.55, 0.78] }).box(0.34, 0.36, 0.24, 0xff7a20, { p: [0.95, 0.52, 0.79], glow: 1.5 });
+    // Erimiş maden oluğu ve kalıp
+    k.box(0.16, 0.06, 0.55, 0xffb040, { p: [0.95, 0.26, 1.1], glow: 1.6 }).box(0.7, 0.16, 0.34, PAL.iron, { p: [0.8, 0.26, 1.3] }).box(0.52, 0.06, 0.2, 0xffa030, { p: [0.8, 0.35, 1.3], glow: 1.4 });
+    // İki ince uzun baca
+    for (const [x, z, h] of [[0.75, -0.95, 3.2], [1.2, -0.8, 2.7]] as const) k.cyl(0.13, 0.19, h, 7, PAL.rust, { p: [x, h / 2 + 0.1, z] }).cyl(0.2, 0.2, 0.12, 7, PAL.gold, { p: [x, h + 0.06, z] });
+    win(k, -1.0, 0.8, 1.06, 0); win(k, -0.35, 0.8, 1.06, 0);
+    const g = new Kit(); gear(g, 0.42, 10, 0.14, PAL.gold, [0, 0, 0]);
+    return { body: k.build(), spin: { geo: g.build(), p: [-0.68, 1.5, 1.2], axis: 'z', speed: 0.6 }, vents: [[0.75, 3.35, -0.95], [1.2, 2.85, -0.8]] };
+  },
   nobet: () => {
     const k = new Kit(), stone = 0xe2cfa6;
     k.cyl(0.95, 1.02, 0.2, 6, 0x8b7d92, { p: [0, 0.1, 0] }).cyl(0.72, 0.84, 0.2, 6, stone, { p: [0, 0.3, 0] });
@@ -380,6 +430,27 @@ export const BUILDING_PARTS: Partial<Record<BuildingKind, () => BuildingParts>> 
     const g = new Kit();
     g.ball(0.3, PAL.teal, { glow: 1.4 }).torus(0.5, 0.045, PAL.gold, { r: [1.1, 0, 0], glow: 0.5 }, 20).torus(0.62, 0.03, PAL.teal, { r: [1.9, 0.5, 0], glow: 1.1 }, 20);
     return { body: k.build(), spin: { geo: g.build(), p: [0, 2.72, 0], axis: 'y', speed: 1.3, float: 0.09 }, vents: [] };
+  },
+  hikmet: () => {
+    const k = new Kit(), stone = 0xe2cfa6;
+    k.cyl(1.42, 1.5, 0.2, 6, 0x8b7d92, { p: [0, 0.1, 0] }).cyl(1.2, 1.28, 0.18, 6, stone, { p: [0, 0.28, 0] });
+    k.torus(0.98, 0.05, PAL.teal, { p: [0, 0.39, 0], r: [Math.PI / 2, 0, 0], glow: 1.2 }, 24);
+    // Altı sütun, açık halka saçak ve sivri kuleler
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2, x = Math.sin(a), z = Math.cos(a);
+      k.cyl(0.09, 0.12, 1.45, 6, PAL.ivory, { p: [x * 1.12, 1.08, z * 1.12] }).cyl(0.16, 0.12, 0.1, 6, PAL.gold, { p: [x * 1.12, 1.82, z * 1.12] }).cone(0.15, 0.62, 6, PAL.indigo, { p: [x * 1.12, 2.24, z * 1.12] }).gem(0.06, PAL.gold, { p: [x * 1.12, 2.6, z * 1.12], glow: 1 });
+    }
+    k.torus(1.12, 0.09, stone, { p: [0, 1.9, 0], r: [Math.PI / 2, 0, 0], s: [1, 1, 1.2] }, 6).torus(1.12, 0.045, PAL.gold, { p: [0, 2.02, 0], r: [Math.PI / 2, 0, 0], glow: 0.4 }, 6);
+    // Ortada altın mangal ve turkuaz ocak
+    k.cyl(0.24, 0.36, 0.5, 8, stone, { p: [0, 0.6, 0] }).cyl(0.52, 0.28, 0.26, 8, PAL.gold, { p: [0, 0.95, 0] }).cyl(0.44, 0.44, 0.06, 8, 0x8ffcf0, { p: [0, 1.08, 0], glow: 1.6 });
+    k.gem(0.26, PAL.teal, { p: [0, 1.32, 0], s: [0.8, 1.8, 0.8], glow: 1.7 }).gem(0.16, 0xffd98a, { p: [0.18, 1.24, 0.08], s: [0.7, 1.7, 0.7], glow: 1.5 }).gem(0.15, 0x9ffff4, { p: [-0.16, 1.22, -0.08], s: [0.7, 1.6, 0.7], glow: 1.5 });
+    k.box(0.5, 0.12, 0.34, PAL.ivory, { p: [0, 0.26, 1.36] }).box(0.36, 0.05, 0.36, PAL.gold, { p: [0, 0.34, 1.34] });
+    // Üstte süzülen açık kitap ve çevresinde dönen yazı halkası
+    const g = new Kit();
+    g.box(0.44, 0.05, 0.56, PAL.ivory, { p: [0.21, 0.05, 0], r: [0, 0, 0.28], glow: 0.35 }).box(0.44, 0.05, 0.56, PAL.ivory, { p: [-0.21, 0.05, 0], r: [0, 0, -0.28], glow: 0.35 }).box(0.46, 0.04, 0.62, PAL.indigo, { p: [0.21, 0, 0], r: [0, 0, 0.28] }).box(0.46, 0.04, 0.62, PAL.indigo, { p: [-0.21, 0, 0], r: [0, 0, -0.28] });
+    g.torus(0.72, 0.03, PAL.gold, { r: [Math.PI / 2, 0, 0], glow: 0.8 }, 24);
+    for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; g.gem(0.075, i % 2 ? PAL.teal : 0xffd98a, { p: [Math.cos(a) * 0.72, 0, Math.sin(a) * 0.72], glow: 1.5 }); }
+    return { body: k.build(), spin: { geo: g.build(), p: [0, 2.35, 0], axis: 'y', speed: 0.7, float: 0.1 }, vents: [] };
   },
   emanetUssu: () => {
     const k = new Kit(), stone = 0xe2cfa6;
@@ -431,20 +502,23 @@ export const BUILDING_PARTS: Partial<Record<BuildingKind, () => BuildingParts>> 
   },
 };
 
+/** Hat zemine gömülü ve incedir: üstünden geçen birimi örtmesin. Kolun boyu hücreyi doldurduğundan değişmez. */
+const THIN = 0.62, SINK = 0.06;
+const slim = (g: THREE.BufferGeometry, arm: boolean): THREE.BufferGeometry => g.scale(arm ? 1 : THIN, THIN, THIN).translate(0, -SINK, 0);
 /** Hat parçaları: göbek + tek yöne (+x) kol; 4 yöne döndürülür. */
 export const PIPE_PARTS: Record<'boru' | 'kanal', () => { hub: THREE.BufferGeometry; arm: THREE.BufferGeometry }> = {
   boru: () => ({
-    hub: new Kit().box(0.46, 0.14, 0.46, 0x5e4c4c, { p: [0, 0.07, 0] }).ball(0.23, PAL.brass, { p: [0, 0.32, 0] })
-      .cyl(0.09, 0.09, 0.05, 8, PAL.crimson, { p: [0, 0.56, 0] }).cyl(0.03, 0.03, 0.12, 5, PAL.iron, { p: [0, 0.52, 0] }).build(),
-    arm: new Kit().cyl(0.145, 0.145, 0.5, 8, PAL.brass, { p: [0.25, 0.32, 0], r: [0, 0, Math.PI / 2] })
+    hub: slim(new Kit().box(0.46, 0.14, 0.46, 0x5e4c4c, { p: [0, 0.07, 0] }).ball(0.23, PAL.brass, { p: [0, 0.32, 0] })
+      .cyl(0.09, 0.09, 0.05, 8, PAL.crimson, { p: [0, 0.56, 0] }).cyl(0.03, 0.03, 0.12, 5, PAL.iron, { p: [0, 0.52, 0] }).build(), false),
+    arm: slim(new Kit().cyl(0.145, 0.145, 0.5, 8, PAL.brass, { p: [0.25, 0.32, 0], r: [0, 0, Math.PI / 2] })
       .cyl(0.195, 0.195, 0.09, 8, PAL.rust, { p: [0.45, 0.32, 0], r: [0, 0, Math.PI / 2] })
-      .box(0.16, 0.05, 0.12, 0xffa13c, { p: [0.28, 0.455, 0], glow: 0.8 }).build(),
+      .box(0.16, 0.05, 0.12, 0xffa13c, { p: [0.28, 0.455, 0], glow: 0.8 }).build(), true),
   }),
   kanal: () => ({
-    hub: new Kit().cyl(0.36, 0.42, 0.14, 8, 0xcdbb98, { p: [0, 0.07, 0] }).cyl(0.2, 0.2, 0.05, 8, PAL.teal, { p: [0, 0.15, 0], glow: 1.1 })
-      .gem(0.1, PAL.gold, { p: [0, 0.32, 0], glow: 0.7 }).build(),
-    arm: new Kit().box(0.5, 0.13, 0.16, 0xcdbb98, { p: [0.25, 0.065, 0.2] }).box(0.5, 0.13, 0.16, 0xcdbb98, { p: [0.25, 0.065, -0.2] })
-      .box(0.5, 0.07, 0.24, PAL.teal, { p: [0.25, 0.05, 0], glow: 1.1 }).build(),
+    hub: slim(new Kit().cyl(0.36, 0.42, 0.14, 8, 0xcdbb98, { p: [0, 0.07, 0] }).cyl(0.2, 0.2, 0.05, 8, PAL.teal, { p: [0, 0.15, 0], glow: 1.1 })
+      .gem(0.1, PAL.gold, { p: [0, 0.32, 0], glow: 0.7 }).build(), false),
+    arm: slim(new Kit().box(0.5, 0.13, 0.16, 0xcdbb98, { p: [0.25, 0.065, 0.2] }).box(0.5, 0.13, 0.16, 0xcdbb98, { p: [0.25, 0.065, -0.2] })
+      .box(0.5, 0.07, 0.24, PAL.teal, { p: [0.25, 0.05, 0], glow: 1.1 }).build(), true),
   }),
 };
 

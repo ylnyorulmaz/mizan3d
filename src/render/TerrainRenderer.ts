@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { HEIGHT_N, HEIGHT_RES, MAP_SIZE, WATER_Y, type GameMap } from '../sim/MapGen.ts';
 import type { Faction } from '../config/balance.ts';
+import { Blight } from '../sim/Blight.ts';
+import type { SimWorld, Team } from '../sim/SimWorld.ts';
 import { ATMOS_GLSL, lcg, shared, toonMaterial } from './Materials.ts';
 import { PROP_PARTS } from './ProceduralMeshes.ts';
 
@@ -12,12 +14,25 @@ export class TerrainRenderer {
   readonly group = new THREE.Group();
   /** Bina yerleştirme halkası: xy = imleç hücre merkezi, z = görünürlük; topraklama kaplaması. */
   private uDisc = { value: 7 };
+  readonly blight = new Blight();
+  private soil = new Uint8Array(S * S * 2);
+  private soilTex = new THREE.DataTexture(this.soil, S, S, THREE.RGFormat);
   readonly uGrid = { value: new THREE.Vector4(0, 0, 0, 0) };
 
   constructor(map: GameMap, factions: [Faction, Faction]) {
     this.uDisc.value = map.disc;
+    this.soilTex.magFilter = this.soilTex.minFilter = THREE.LinearFilter;
+    this.soilTex.unpackAlignment = 1;
+    shared.uBlight.value = this.soilTex;
     this.group.add(this.ground(map, factions), this.water(map));
     this.foliage(map);
+  }
+
+  /** Zemin rengi: saniyede en çok iki kez, yalnızca değiştiyse 8 KB'lık doku yüklenir. */
+  updateSoil(sim: SimWorld, team: Team): void {
+    if (!this.blight.update(sim, team)) return;
+    for (let i = 0; i < this.soil.length; i++) this.soil[i] = this.blight.level[i]! * 255;
+    this.soilTex.needsUpdate = true;
   }
 
   private ground(map: GameMap, factions: [Faction, Faction]): THREE.Mesh {
@@ -58,7 +73,7 @@ export class TerrainRenderer {
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', `#include <common>
 varying vec4 vS; varying float vWear; varying vec3 vW; varying vec3 vN;
-uniform sampler2D uBrush; uniform vec4 uGrid; uniform float uDisc;
+uniform sampler2D uBrush; uniform sampler2D uBlight; uniform vec4 uGrid; uniform float uDisc;
 ${ATMOS_GLSL}
 vec3 hex(float r, float g, float b) { return pow(vec3(r, g, b) / 255.0, vec3(2.2)); }`)
         .replace('#include <color_fragment>', `
@@ -81,10 +96,19 @@ vec3 sand = mix(hex(214., 170., 112.), hex(240., 206., 146.), smoothstep(0.35, 0
 vec3 rock = mix(hex(112., 88., 108.), hex(168., 134., 124.), smoothstep(0.3, 0.7, b2 * 0.6 + n2 * 0.4));
 vec3 c = grass;
 c = mix(c, hex(178., 146., 92.), smoothstep(0.35, 0.65, vWear + ragged * 0.8) * 0.75);
+// Bölge toprağı: hat ve Mizan binaları çimeni kurutur, Emanet rezonansı yosunlandırır
+vec2 soil = texture2D(uBlight, p / ${S.toFixed(1)}).rg;
+float dry = smoothstep(0.2, 0.7, soil.r + ragged * 0.5), moss = smoothstep(0.25, 0.8, soil.g + ragged * 0.55);
+vec3 dust = mix(hex(150., 116., 78.), hex(176., 134., 88.), smoothstep(0.35, 0.65, n2 + brush * 0.6));
+dust = mix(dust, hex(116., 82., 66.), smoothstep(0.55, 0.75, n1 * 0.6 + b2 * 0.5));
+vec3 mossy = mix(hex(66., 128., 122.), hex(84., 104., 158.), smoothstep(0.4, 0.62, n1 + brush * 0.4));
+mossy = mix(mossy, hex(104., 184., 150.), smoothstep(0.55, 0.75, n2 + brush * 0.5) * 0.6);
+c = mix(c, dust, dry * 0.8);
+c = mix(c, mossy, moss * 0.62);
 c = mix(c, rust, smoothstep(0.38, 0.62, vS.x + ragged));
 float hw = smoothstep(0.38, 0.62, vS.y + ragged);
 c = mix(c, holy, hw);
-c = mix(c, sand, smoothstep(0.4, 0.6, vS.z + ragged * 0.6));
+c = mix(c, mix(mix(sand, dust, dry * 0.35), mossy, moss * 0.35), smoothstep(0.4, 0.6, vS.z + ragged * 0.6));
 c = mix(c, hex(74., 88., 108.), smoothstep(0.4, 0.75, vS.w + ragged * 0.6) * 0.8);
 float steep = 1.0 - normalize(vN).y;
 c = mix(c, rock, smoothstep(0.09, 0.2, steep + ragged * 0.07));
@@ -99,7 +123,7 @@ if (rr < uDisc + 0.6) {
 }
 c *= 0.9 + 0.26 * brush + 0.1 * b1;
 diffuseColor.rgb = c;
-vec3 glowAdd = hex(72., 209., 204.) * (vein * hw * 0.5 + smoothstep(0.3, 1.0, vS.w) * 0.16);
+vec3 glowAdd = hex(72., 209., 204.) * (vein * hw * 0.5 + smoothstep(0.3, 1.0, vS.w) * 0.16 + moss * smoothstep(0.62, 0.8, n2 + (b2 - 0.5) * 0.5) * 0.12);
 `)
         .replace('#include <opaque_fragment>', `
 outgoingLight += glowAdd;
@@ -108,12 +132,12 @@ vec4 F = fowAt(p);
 float dm = F.b;
 float contour = smoothstep(0.035, 0.065, dm) * smoothstep(0.125, 0.075, dm);
 float swirl = texture2D(uNoise, p * 0.09 + vec2(uTime * 0.02, -uTime * 0.013)).r;
-outgoingLight += vec3(0.06, 0.62, 0.6) * (contour * (0.5 + 0.2 * sin(uTime * 2.0)) + smoothstep(0.08, 0.6, dm) * 0.13 * smoothstep(0.4, 0.65, swirl));
+outgoingLight += vec3(0.06, 0.62, 0.6) * (contour * (0.24 + 0.08 * sin(uTime * 2.0)) + smoothstep(0.08, 0.6, dm) * 0.08 * smoothstep(0.4, 0.65, swirl));
 // Mizan basınç alanı: ince sıcak-amber kontur, içeride zeminde sürünen is/buhar
 float pr = F.a;
 float pc = smoothstep(0.05, 0.10, pr) * smoothstep(0.22, 0.13, pr);
 float haze = texture2D(uNoise, p * 0.12 + vec2(-uTime * 0.016, uTime * 0.012)).r;
-outgoingLight += vec3(0.85, 0.36, 0.05) * (pc * (0.4 + 0.12 * sin(uTime * 3.0 + p.x)) + smoothstep(0.1, 0.6, pr) * 0.09 * smoothstep(0.42, 0.66, haze));
+outgoingLight += vec3(0.85, 0.36, 0.05) * (pc * (0.2 + 0.05 * sin(uTime * 3.0 + p.x)) + smoothstep(0.1, 0.6, pr) * 0.055 * smoothstep(0.42, 0.66, haze));
 if (uGrid.z > 0.0) {
   // Yalnız yerleştirme modunda: imleç çevresi 5x5 radyal sönümlü ızgara
   vec2 gq = abs(fract(p + 0.5) - 0.5), dd = abs(p - uGrid.xy);

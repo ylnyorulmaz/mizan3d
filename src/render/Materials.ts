@@ -12,6 +12,8 @@ export const shared = {
   uTime: { value: 0 },
   uFow: { value: null as THREE.Texture | null },
   uNoise: { value: null as THREE.Texture | null },
+  /** Bölge toprağı: R Mizan kuruması, G Emanet yosunu. */
+  uBlight: { value: null as THREE.Texture | null },
   /** Dem Fırtınası gücü (0–1). */
   uStorm: { value: 0 },
   uBrush: { value: null as THREE.Texture | null },
@@ -161,7 +163,8 @@ diffuseColor.rgb *= 0.84 + 0.32 * br;`)
       .replace('#include <opaque_fragment>', `
 vec3 vdir = normalize(vViewPosition);
 float rim = pow(1.0 - clamp(dot(normal, vec3(0.0, 0.0, 1.0)), 0.0, 1.0), 2.5);
-outgoingLight += diffuseColor.rgb * rim * vec3(0.85, 0.55, 0.4) * 0.55;
+// Birim kenarları parlak efektlerin önünde de seçilsin.
+${inst ? 'outgoingLight *= 1.05; outgoingLight += (diffuseColor.rgb * 0.8 + 0.12) * rim * vec3(0.95, 0.78, 0.62) * 0.75;' : 'outgoingLight += diffuseColor.rgb * rim * vec3(0.85, 0.55, 0.4) * 0.55;'}
 float pulse = 0.86 + 0.14 * sin(uTime * 2.4 + vW.x * 1.7 + vW.z);
 outgoingLight = mix(outgoingLight, diffuseColor.rgb * 1.75 * pulse * vFx.y, min(vGlow, 1.0) * 0.85) + diffuseColor.rgb * max(vGlow - 1.0, 0.0) * 0.8 * vFx.y;
 outgoingLight += (vec3(1.0, 0.86, 0.66) * 0.85 + diffuseColor.rgb) * clamp(vFx.x, 0.0, 1.0);

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
-import { BUILDINGS, CENTER, GAS, HIGH_GROUND, RUPTURE, SHAKE, SPELLS, UNITS, type BuildingKind, type SpellKind, type UnitKind } from '../config/balance.ts';
+import { BUILDINGS, CENTER, GAS, HIGH_GROUND, RUPTURE, SHAKE, SPELLS, SUPPORT, UNITS, UPGRADES, BREAK, type BuildingKind, type SpellKind, type StatusKind, type UnitKind } from '../config/balance.ts';
 import { MAP_SIZE } from '../sim/MapGen.ts';
-import type { Building, Entity, SimEvent, SimWorld, Team, Unit } from '../sim/SimWorld.ts';
+import { statusesOf } from '../sim/Status.ts';
+import type { Entity, SimEvent, SimWorld, Team, Unit } from '../sim/SimWorld.ts';
+import { pickBest } from '../ui/pick.ts';
 import { EntityRenderer } from './EntityRenderer.ts';
 import { MAX_LIGHTS } from './LightPool.ts';
 import { FogOfWar } from './FogOfWar.ts';
@@ -15,6 +17,8 @@ const FWD = new THREE.Vector3(-1, 0, -1).normalize();
 const TINT = new THREE.Color();
 const SUN = new THREE.Vector3(-0.62, 0.95, 0.72).normalize();
 export const ZOOM = { min: 5.5, max: 16, start: 10 };
+/** Dikey ekranda yatay görüş daralmasın diye yakınlık sınırları genişler. */
+const tall = (): number => Math.min(1.6, Math.max(1, 1.25 / (window.innerWidth / Math.max(1, window.innerHeight))));
 
 export interface ViewState {
   selection: ReadonlySet<number>; hover: number;
@@ -25,6 +29,8 @@ export interface ViewState {
   place: { kind: BuildingKind; cx: number; cz: number; ok: boolean; route: { cx: number; cz: number }[] | null } | null;
   /** Büyü hedefleme önizlemesi. */
   cast?: { spell: SpellKind; x: number; z: number; target: number } | null;
+  /** Yeni kırılan hat parçaları; t: geçen süre (sn). */
+  breaks?: readonly { x: number; z: number; t: number }[];
 }
 
 /** Üç aşamalı kalite: ilki varsayılan, kare süresi uzarsa bir alt kademeye iner. */
@@ -86,6 +92,7 @@ export class SceneManager {
     this.sun.castShadow = true;
     this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.035; this.sun.shadow.radius = 2.2;
     this.scene.add(this.sun, this.sun.target);
+    this.zoom = this.zoomGoal = ZOOM.start * tall();
     this.applyQuality();
     const s = sim.map.starts[team];
     // Açılışta üs ve en yakın göze birlikte görünsün.
@@ -141,7 +148,7 @@ export class SceneManager {
     const k = 1 / Math.sin(CAM_ELEV);
     this.lookAt(this.target.x + SCREEN_R.x * right + FWD.x * up * k, this.target.z + SCREEN_R.z * right + FWD.z * up * k);
   }
-  zoomBy(f: number): void { this.zoomGoal = THREE.MathUtils.clamp(this.zoomGoal * f, ZOOM.min, ZOOM.max); }
+  zoomBy(f: number): void { this.zoomGoal = THREE.MathUtils.clamp(this.zoomGoal * f, ZOOM.min, ZOOM.max * tall()); }
   get unitsPerPixel(): number { return (this.zoom * 2) / this.h; }
 
   private updateCamera(): void {
@@ -176,28 +183,30 @@ export class SceneManager {
     return { x: THREE.MathUtils.clamp(o.x, 0.5, MAP_SIZE - 0.5), z: THREE.MathUtils.clamp(o.z, 0.5, MAP_SIZE - 0.5) };
   }
 
-  /** İmleç altındaki görünür varlık: önce birimler, sonra bina hacimleri. */
-  pickEntity(px: number, py: number): Entity | null {
-    let best: Unit | null = null, bd = Infinity;
+  /** İmleç altındaki görünür varlık: birim > bina > boru/kanal. Hat parçasının yakınında birim varsa birim seçilir. */
+  pickEntity(px: number, py: number, slack = 1): Entity | null {
+    let best: Unit | null = null, near: Unit | null = null, bd = Infinity, nd = Infinity;
     for (const u of this.sim.units) {
       const p = this.entities.poses.get(u.id);
       if (!p) continue;
       const s = this.project(p.x, p.y + 0.65, p.z), k = 1 / this.unitsPerPixel;
       const d = Math.hypot((s.x - px) / 0.55, (s.y - py) / 0.85) / k;
-      if (d < (u.def.role === 'tank' || u.def.role === 'siege' ? 1.15 : 0.95) && d < bd) { bd = d; best = u; }
+      const reach = (u.def.role === 'tank' || u.def.role === 'siege' ? 1.15 : 0.95) * slack;
+      if (d < reach && d < bd) { bd = d; best = u; }
+      if (d < reach * 1.5 && d < nd) { nd = d; near = u; }
     }
     if (best) return best;
     const o = this.ray(px, py), ray = new THREE.Ray(o.addScaledVector(DIR, 40), DIR.clone().negate()), hit = new THREE.Vector3(), box = new THREE.Box3();
-    let bb: Building | null = null; bd = Infinity;
+    const found: { e: Entity; d: number }[] = [];
     for (const b of this.sim.buildings) {
       if (!this.entities.isSeen(b)) continue;
       const y = this.sim.map.heightAt(b.x, b.z), i = b.def.role === 'pipe' ? 0 : 0.2;
       box.min.set(b.rect.x0 + i, y - 0.1, b.rect.z0 + i); box.max.set(b.rect.x1 - i, y + b.def.height * 0.85, b.rect.z1 - i);
       if (!ray.intersectBox(box, hit)) continue;
-      const d = hit.distanceTo(ray.origin);
-      if (d < bd) { bd = d; bb = b; }
+      found.push({ e: b, d: hit.distanceTo(ray.origin) });
     }
-    return bb;
+    const b = pickBest(found);
+    return near && b?.def.role === 'pipe' ? near : b;
   }
 
   /** Görüş alanının zemindeki dört köşesi (minimap). */
@@ -285,6 +294,8 @@ export class SceneManager {
         if (this.sees(e.x, e.z) || this.sees(e.pts[0]!, e.pts[1]!)) this.vfx.lightning(p);
         return;
       }
+      case 'absorb': if (this.sees(e.x, e.z)) this.vfx.absorb(e.x, y, e.z); return;
+      case 'upgraded': if (e.team === this.team || this.sees(e.x, e.z)) this.vfx.upgraded(e.x, y, e.z, this.factionColor(e.team)); return;
       case 'blast': if (this.sees(e.x, e.z)) { this.vfx.blast(e.x, y, e.z, e.radius); } return;
       case 'shock': if (this.sees(e.x, e.z)) { this.vfx.demShock(e.x, y, e.z, e.radius); } return;
       case 'rupture': if (this.sees(e.x, e.z)) { this.vfx.death(e.x, y, e.z, e.faction === 'mizan', 1.3); this.shake('rupture', e.x, e.z); } return;
@@ -323,6 +334,7 @@ export class SceneManager {
     this.storm(dt);
     this.updateCamera();
     this.fow.update(this.sim, this.team, this.time, dt);
+    this.terrain.updateSoil(this.sim, this.team);
     this.vfx.begin(dt, this.time);
     this.entities.update(alpha, this.time, dt, simDt);
     this.placement(v);
@@ -432,25 +444,36 @@ export class SceneManager {
     const mine = team;
     this.centerMark();
     sim.hazards.forEach((h) => { if (this.sees(h.x, h.z)) vfx.rupture(1 + h.x * 64 + h.z * 4096, h.x, sim.map.heightAt(h.x, h.z), h.z, RUPTURE.radius, h.until - now, h.faction === 'mizan'); });
+    // Kırılan hat: 5 sn boyunca içeri kapanan parlak halkalar.
+    for (const b of v.breaks ?? []) if (b.t < BREAK.ring) {
+      const q = (b.t * 1.6) % 1, a = Math.min(1, (BREAK.ring - b.t) * 1.5), on = Math.sin(b.t * 13) > -0.3 ? 1 : 0.35;
+      vfx.ring(b.x, b.z, 0.75, 0.13, 0xfff0a0, a * on, 24, 0.12); vfx.ring(b.x, b.z, 3.4 - q * 2.6, 0.14, 0xff5a30, a * (0.3 + q * 0.7), 36, 0.12);
+      vfx.glow(b.x, sim.map.heightAt(b.x, b.z) + 0.6, b.z, 0xffb040, 1.8, a * on * 0.8);
+    }
     let lit = 0;
     for (const f of sim.fires) { const own = f.group !== lit; lit = f.group; if (this.sees(f.x, f.z)) vfx.wall(f.id, f.x, sim.map.heightAt(f.x, f.z), f.z, SPELLS.firewall.radius, f.until - now, own); }
     for (const u of sim.units) {
       const p = this.entities.poses.get(u.id);
       if (!p) continue;
       const sel = v.selection.has(u.id), own = u.team === mine, r = u.def.radius + 0.16;
-      if (sel) vfx.ring(p.x, p.z, r, u.kind === v.active ? 0.11 : 0.07, !own ? 0xff5a44 : u.kind === v.active ? 0xffe08a : 0x9dff8a, 0.95, 20);
+      // Takım halkası her zaman var; çatışan birimde belirginleşir, koyu kenarı onu parlak zeminden ayırır.
+      const hot = now - Math.max(u.lastAttack, u.lastHit) < 2.5;
+      vfx.ring(p.x, p.z, r + 0.04, sel ? 0.2 : 0.14, 0x140a1c, sel || hot ? 0.62 : 0.36, 14, 0.055);
+      if (!sel) vfx.ring(p.x, p.z, r, hot ? 0.09 : 0.075, own ? this.factionColor(mine) : 0xff4632, hot ? 1 : 0.68, 14, 0.065);
+      if (sel) vfx.ring(p.x, p.z, r, u.kind === v.active ? 0.12 : 0.09, !own ? 0xff5a44 : u.kind === v.active ? 0xffe08a : 0x9dff8a, 1, 20);
       else if (v.hover === u.id) vfx.ring(p.x, p.z, r, 0.05, own ? 0xffffff : 0xff8a70, 0.6, 20);
-      const heavy = u.def.role === 'tank' || u.def.role === 'siege', top = p.y + (u.kind === 'arif' ? 2.75 : u.kind === 'golem' ? 2.35 : heavy ? 2.15 : 1.75);
+      const heavy = u.def.role === 'tank' || u.def.role === 'siege', top = p.y + (u.kind === 'arif' ? 2.75 : u.kind === 'paratoner' ? 3 : u.kind === 'sifaci' ? 1.95 : u.kind === 'golem' ? 2.35 : heavy ? 2.15 : 1.75);
       if (sel || v.hover === u.id || v.showBars || u.hp < u.def.hp)
         vfx.bar(p.x, top, p.z, heavy ? 0.95 : 0.7, u.hp / u.def.hp, own ? (u.hp / u.def.hp > 0.35 ? 0x8fdc5a : 0xffb13b) : 0xf0503c);
+      const aid = sel && own ? SUPPORT.aid[u.kind] : undefined;
+      if (aid) vfx.ring(p.x, p.z, aid.radius, 0.05, u.kind === 'sifaci' ? 0x7ff5ea : 0xffc46a, 0.5, 48);
+      if (sel && own && u.kind === 'paratoner') { vfx.ring(p.x, p.z, SUPPORT.groundRadius, 0.05, 0xff9a3a, 0.5, 36); vfx.ring(p.x, p.z, SUPPORT.rod.radius, 0.05, 0x8fdcff, u.rodAt > now ? 0.2 : 0.55, 56); }
       if (u.def.gas) vfx.bar(p.x, top - 0.13, p.z, 0.7, u.gas / GAS.max, u.cooling ? 0xb8a8a0 : 0xff8a2a, 0.05);
-      if (own && (sel || v.paused) && u.def.range > 2 && p.y > HIGH_GROUND.sightAbove - 0.1) vfx.highTag(p.x, top, p.z);
-      if (u.damped) vfx.dampTag(p.x, top + 0.15, p.z, 0.75 + 0.2 * Math.sin(this.time * 5 + u.id));
-      if (u.def.mechanical && (u.inter.active || now - u.lastMisfire < 0.7)) {
-        // Atış boşa gittiyse tam etiket; yalnızca yavaşlıyorsa titreyen küçük ikon.
-        const m = now - u.lastMisfire;
-        this.jamTag(p.x, top + 0.16, p.z, u.id, m);
-      }
+      const st = statusesOf(sim, u, this.st);
+      // Seçiliyken ya da duraklatmada tepede durmak da gösterilir; yer seçmeye yardım eder.
+      if (own && (sel || v.paused) && u.def.range > 2 && p.y > HIGH_GROUND.sightAbove - 0.1 && !st.includes('yuksek')) st.push('yuksek');
+      vfx.badges(p.x, top, p.z, heavy ? 0.95 : 0.7, st);
+      this.jamTag(p.x, top + 0.16, p.z, u.id, now - u.lastMisfire);
       if (own && (v.paused || sel)) this.orders(u, p.x, p.z, v.paused, sel);
     }
     for (const b of sim.buildings) {
@@ -465,8 +488,9 @@ export class SceneManager {
       const w = b.def.role === 'pipe' ? 0.6 : b.def.size * 0.55;
       if (!b.done) vfx.bar(b.x, top, b.z, w, b.progress, 0xffd24a, 0.13);
       else if (sel || v.hover === b.id || b.hp < b.def.hp) vfx.bar(b.x, top, b.z, w, b.hp / b.def.hp, own ? 0x8fdc5a : 0xf0503c, 0.12);
-      if (b.def.mechanical && b.done && b.inter.active) this.jamTag(b.x, top + 0.25, b.z, b.id, this.time - (this.entities.jams.get(b.id) ?? -9));
+      if (b.def.mechanical && b.done && b.inter.active) { vfx.badges(b.x, top, b.z, w, ['tekleme']); this.jamTag(b.x, top + 0.25, b.z, b.id, this.time - (this.entities.jams.get(b.id) ?? -9)); }
       if (own && b.queue.length && b.done) vfx.bar(b.x, top - 0.22, b.z, w, 1 - b.queue[0]!.left / UNITS[b.queue[0]!.kind].time, 0x6fc8ff, 0.08);
+      if (own && b.research) vfx.bar(b.x, top - (b.queue.length ? 0.4 : 0.22), b.z, w, 1 - b.research.left / UPGRADES[b.research.kind].time, 0xe0a0ff, 0.1);
       if (own && sel && b.rally) vfx.line(b.x, b.z, b.rally.x, b.rally.z, 0.07, 0xffe08a, 0.7, 0.3, this.time * 1.5);
     }
     // İşçi → şantiye görev çizgileri
@@ -489,12 +513,12 @@ export class SceneManager {
     }
   }
 
-  /** Tekleme anında 0.7 sn süzülen etiket; onun dışında titreyen küçük ikon. */
+  private st: StatusKind[] = [];
+  /** Tekleme anında 0.7 sn süzülen etiket; süren durum rozette görünür. */
   private jamTag(x: number, y: number, z: number, id: number, since: number): void {
-    if (since >= 0 && since < 0.7) {
-      const t = since / 0.7;
-      this.vfx.misfireTag(x, y + t * 0.75, z, this.time + id, t < 0.55 ? 1 : 1 - (t - 0.55) / 0.45, false);
-    } else this.vfx.misfireTag(x, y, z, this.time + id, 0.72 + 0.25 * Math.sin(this.time * 9 + id), true);
+    if (since < 0 || since >= 0.7) return;
+    const t = since / 0.7;
+    this.vfx.misfireTag(x, y + t * 0.75, z, this.time + id, t < 0.55 ? 1 : 1 - (t - 0.55) / 0.45);
   }
 
   /** Emir okları ve menzil halkaları: taktik duraklatmada tüm birimler, aksi hâlde yalnız seçililer. */
